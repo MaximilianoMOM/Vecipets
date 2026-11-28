@@ -1,6 +1,8 @@
 
 'use client';
 
+import CampanitaTurbo from './CampanitaTurbo';
+
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -125,6 +127,7 @@ export default function Header() {
         </nav>
 
         {/* ACCIONES Y PERFIL DESKTOP */}
+        {usuario?.rol === 'CIUDADANO' && <div className="ml-auto lg:ml-0"><CampanitaTurbo key={usuario.id} /></div>}
         <div className="hidden lg:flex items-center gap-3 shrink-0">
           <BotonReportarProtegido
             className="bg-amber-400 hover:bg-amber-500 text-slate-900 text-sm font-bold py-2 px-4 rounded-xl shadow-sm transition-all flex items-center gap-1.5 transform active:scale-95"

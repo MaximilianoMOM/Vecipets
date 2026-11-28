@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 
 import { ReportesController } from './reportes.controller';
+import { VencimientoReportesService } from './vencimiento-reportes.service';
 import { ReportesService } from './reportes.service';
 import { AlmacenamientoService } from './almacenamiento.service';
 
@@ -31,6 +32,7 @@ import { AlmacenamientoService } from './almacenamiento.service';
   controllers: [ReportesController, AvistamientosController, AliadosMapaController],
   providers: [
     ReportesService,
+    VencimientoReportesService,
     AlmacenamientoService,
     JwtAuthGuard,
     RolesGuard,

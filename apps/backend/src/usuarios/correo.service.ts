@@ -18,6 +18,9 @@ export class CorreoService {
       host: this.configService.getOrThrow<string>('MAIL_HOST'),
       port: this.configService.getOrThrow<number>('MAIL_PORT'),
       secure: this.configService.getOrThrow<string>('MAIL_SECURE') === 'true',
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
       auth: {
         user: this.configService.getOrThrow<string>('MAIL_USER'),
         pass: this.configService.getOrThrow<string>('MAIL_PASSWORD'),

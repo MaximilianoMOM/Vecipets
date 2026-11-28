@@ -1,3 +1,5 @@
+import { ReportesService } from '../reportes/reportes.service';
+import { CrearActivacionesTurbo1795710000000 } from '../database/migrations/CrearActivacionesTurbo';
 import { createHash, randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
@@ -9,7 +11,7 @@ import { EstadoPago, Pago } from '../pagos/pago.entity';
 import { PagosService } from '../pagos/pagos.service';
 import { WompiService } from '../pagos/wompi.service';
 import { WompiWebhookController } from '../pagos/wompi-webhook.controller';
-import { Reporte, TipoReporte } from '../reportes/reporte.entity';
+import { EstadoAprobacionReporte, Reporte, TipoReporte } from '../reportes/reporte.entity';
 import { Usuario } from '../usuarios/usuario.entity';
 import { Jornada } from './jornada.entity';
 import { JornadasService } from './jornadas.service';
@@ -45,7 +47,10 @@ describe.skipIf(!testDatabase)('Reservas y pagos con PostgreSQL', () => {
       url: testDatabase,
       entities: [Usuario, Reporte, Pago, IntentoPago, Jornada, ReservaJornada],
       synchronize: true,
+      migrations: [CrearActivacionesTurbo1795710000000],
     }).initialize();
+
+    await db.runMigrations();
 
     const config = new ConfigService({
       WOMPI_ENVIRONMENT: 'sandbox',
@@ -359,6 +364,35 @@ describe.skipIf(!testDatabase)('Reservas y pagos con PostgreSQL', () => {
     }));
   });
 
+  it('devuelve el intento y la moderación Turbo solo al propietario del pago', async () => {
+    const usuario = await crearUsuario();
+    const otroUsuario = await crearUsuario();
+    const reporte = await db.manager.save(Reporte, {
+      usuario, tipo: TipoReporte.PERDIDA, nombre: 'Mascota', especie: 'Perro',
+      descripcion: 'Prueba de consulta de pago', fechaEvento: '2026-01-01',
+      barrioSector: 'Comuna', imagenUrl: '/prueba.png',
+    });
+    const checkout = await pagos.crearPagoAlertaTurbo(usuario.id, reporte.id);
+    const transaccion = evento(checkout.pago);
+    remotas.set(transaccion.id, transaccion);
+    const consulta = { transactionId: transaccion.id };
+
+    await expect(pagos.verificarTransaccion(otroUsuario.id, consulta)).rejects.toMatchObject({ status: 404 });
+    expect(await db.manager.countBy(IntentoPago, { wompiTransactionId: transaccion.id })).toBe(0);
+    await expect(pagos.verificarTransaccion(usuario.id, consulta)).resolves.toMatchObject({
+      intentoEstado: 'APPROVED',
+      alertaTurbo: { activa: false, pendienteModeracion: true },
+    });
+
+    const rechazo = evento(checkout.pago, 'DECLINED');
+    remotas.set(rechazo.id, rechazo);
+    await expect(pagos.verificarTransaccion(usuario.id, { transactionId: rechazo.id })).resolves.toMatchObject({
+      estado: EstadoPago.APROBADO,
+      intentoEstado: 'DECLINED',
+    });
+  });
+
+
   it('reconcilia Turbo, evita extender el beneficio y registra el doble cobro', async () => {
     const usuario = await crearUsuario();
     const reporte = await db.manager.save(Reporte, {
@@ -384,6 +418,11 @@ describe.skipIf(!testDatabase)('Reservas y pagos con PostgreSQL', () => {
     expect(reintento.pago.referencia).not.toBe(original.pago.referencia);
 
     await pagos.procesarEventoWompi({ ...rechazo, status: 'APPROVED' });
+    const pendiente = await db.manager.findOneByOrFail(Reporte, { id: reporte.id });
+    expect(pendiente.esTurbo).toBe(false);
+    expect(pendiente.turboVenceEn).toBeNull();
+    await new ReportesService(db.getRepository(Reporte), db.getRepository(Usuario), {} as never, {} as never, pagos, {} as never)
+      .actualizar(reporte.id, { estadoAprobacion: EstadoAprobacionReporte.APROBADO }, usuario.id, true);
     const activado = await db.manager.findOneByOrFail(Reporte, { id: reporte.id });
     expect(activado.esTurbo).toBe(true);
     expect((await pagos.consultarPagoPorReporte(usuario.id, reporte.id))?.estado).toBe(EstadoPago.APROBADO);

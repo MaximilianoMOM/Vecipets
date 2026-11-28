@@ -5,6 +5,8 @@ import {
   Column,
 } from 'typeorm';
 
+import type { SolicitudEstablecimiento } from './solicitud-establecimiento';
+
 @Entity('usuarios')
 export class Usuario {
   @PrimaryGeneratedColumn()
@@ -23,6 +25,9 @@ export class Usuario {
     nullable: true,
   })
   passwordHash: string | null;
+
+  @Column({ name: 'solicitud_establecimiento', type: 'jsonb', nullable: true })
+  solicitudEstablecimiento: SolicitudEstablecimiento | null;
 
   @Column({
     type: 'varchar',
@@ -67,6 +72,12 @@ export class Usuario {
     default: 0,
   })
   intentosVerificacion: number;
+
+  @Column({ name: 'verificacion_ultimo_envio', type: 'timestamptz', nullable: true })
+  verificacionUltimoEnvio: Date | null;
+
+  @Column({ name: 'verificacion_reenvios_diarios', type: 'integer', default: 0 })
+  verificacionReenviosDiarios: number;
 
   @Column({
     name: 'codigo_recuperacion_hash',

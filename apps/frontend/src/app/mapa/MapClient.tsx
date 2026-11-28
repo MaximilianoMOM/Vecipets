@@ -1,5 +1,6 @@
 'use client';
 
+import FotoReporte from '@/app/components/common/FotoReporte';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
@@ -426,8 +427,8 @@ export default function MapClient({
 
                   {/* FOTOGRAFÍA */}
 
-                  {item.photo && (
-                    <img
+                  {(item.photo || item.status) && (
+                    <FotoReporte
                       src={item.photo}
                       alt={item.name}
                       className="max-h-28 w-full rounded-lg object-cover"

@@ -9,7 +9,16 @@ import { CorreoService } from './correo.service';
 
 describe('UsuariosService', () => {
   let service: UsuariosService;
-  const usuarios = { update: vi.fn(), findOneBy: vi.fn() };
+  const usuarios = {
+    update: vi.fn(),
+    findOneBy: vi.fn(),
+    manager: {
+      transaction: (operacion: (manager: unknown) => unknown) => operacion({
+        findOne: usuarios.findOneBy,
+        update: (_entidad: typeof Usuario, id: number, cambios: unknown) => usuarios.update(id, cambios),
+      }),
+    },
+  };
 
   beforeEach(async () => {
     vi.resetAllMocks();
@@ -78,12 +87,10 @@ describe('UsuariosService', () => {
     });
   });
 
-  it('solo devuelve el mensaje si el correo ya estaba verificado', async () => {
+  it('rechaza un código cuando el correo ya fue verificado', async () => {
     usuarios.findOneBy.mockResolvedValue({ correoVerificado: true, estadoAprobacion: 'PENDIENTE' });
 
-    await expect(service.verificarCorreo('cuenta@example.test', '123456')).resolves.toEqual({
-      mensaje: 'El correo ya está verificado.',
-    });
+    await expect(service.verificarCorreo('cuenta@example.test', '123456')).rejects.toMatchObject({ status: 401 });
     expect(usuarios.update).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 'use client';
 
+import FotoReporte from '@/app/components/common/FotoReporte';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 
 import apiClient from '@/lib/api-client';
+import { obtenerUrlImagen } from '@/lib/reporte-imagen';
 import { leerCoordenadas } from '@/lib/reportes-mapa';
 import Avistamientos from '../components/Avistamientos';
 
@@ -42,10 +44,8 @@ export default function ReporteDetallePage() {
 
     let cancelado = false;
 
-    const cargarReporte = async () => {
-      setCargando(true);
-      setError(null);
-      setReporte(null);
+    const cargarReporte = async (silencioso = false) => {
+      if (!silencioso) { setCargando(true); setError(null); setReporte(null); }
 
       try {
         const respuesta = await apiClient.get(
@@ -53,12 +53,14 @@ export default function ReporteDetallePage() {
         );
 
         if (!cancelado) {
+          setError(null);
           setReporte(
             respuesta.data?.reporte ?? respuesta.data
           );
         }
       } catch (err: any) {
-        if (!cancelado) {
+        if (!cancelado && (!silencioso || [403, 404].includes(err.response?.status))) {
+          setReporte(null);
           const mensaje = err.response?.data?.message;
 
           if (err.response?.status === 404) {
@@ -81,38 +83,13 @@ export default function ReporteDetallePage() {
     };
 
     void cargarReporte();
+    const actualizacion = window.setInterval(() => void cargarReporte(true), 15000);
 
     return () => {
+      window.clearInterval(actualizacion);
       cancelado = true;
     };
   }, [reporteId]);
-
-  // ==========================================
-  // URL DE LA IMAGEN
-  // ==========================================
-
-  const obtenerUrlImagen = (
-    url?: string | null
-  ): string => {
-    if (!url) {
-      return 'https://images.unsplash.com/photo-1548767797-d8c844163c4c?q=80&w=600';
-    }
-
-    if (
-      url.startsWith('http://') ||
-      url.startsWith('https://')
-    ) {
-      return url;
-    }
-
-    const apiUrl =
-      process.env.NEXT_PUBLIC_API_URL ||
-      'http://localhost:4000';
-
-    return `${apiUrl.replace(/\/+$/, '')}${
-      url.startsWith('/') ? '' : '/'
-    }${url}`;
-  };
 
   // ==========================================
   // ESTADO DE CARGA
@@ -238,7 +215,7 @@ export default function ReporteDetallePage() {
 
           <div className="relative flex h-72 w-full items-center justify-center overflow-hidden bg-slate-100 sm:h-96 md:h-auto md:min-h-96">
 
-            <img
+            <FotoReporte
               src={obtenerUrlImagen(reporte.imagenUrl)}
               alt={reporte.nombre}
               className="h-full w-full object-contain md:absolute md:inset-0"
@@ -454,6 +431,7 @@ export default function ReporteDetallePage() {
 
         {/* MAPA, REGISTRO E HISTORIAL DE AVISTAMIENTOS */}
 
+        <div id="avistamientos">
         <Avistamientos
           key={reporteId}
           id={reporteId}
@@ -470,6 +448,7 @@ export default function ReporteDetallePage() {
           sectorOriginal={reporte.barrioSector}
           direccionOriginal={reporte.direccion}
         />
+        </div>
 
       </div>
 

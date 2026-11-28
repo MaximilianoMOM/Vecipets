@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { MapPin } from 'lucide-react';
 
-import apiClient, { API_BASE_URL } from '@/lib/api-client';
+import apiClient from '@/lib/api-client';
+import { obtenerUrlImagen } from '@/lib/reporte-imagen';
 
 import {
   convertirReporteEnMarcador,
@@ -71,7 +72,6 @@ type Reporte = ReporteMapa & {
   imagenUrl?: string;
   fechaEvento?: string;
   esTurbo?: boolean;
-  turboVenceEn?: string;
 };
 
 interface Aliado {
@@ -98,21 +98,6 @@ const normalize = (value: string) =>
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase();
-
-function obtenerImagen(imagenUrl?: string) {
-  if (!imagenUrl) return undefined;
-
-  try {
-    const base = new URL(
-      API_BASE_URL,
-      window.location.origin
-    );
-
-    return new URL(imagenUrl, base.origin).href;
-  } catch {
-    return undefined;
-  }
-}
 
 function obtenerFiltro(item: MapItem): Category | undefined {
   if (item.filter) return item.filter;
@@ -248,14 +233,9 @@ export default function MapaPage() {
 
                 date: report.fechaEvento,
 
-                photo: obtenerImagen(report.imagenUrl),
+                photo: obtenerUrlImagen(report.imagenUrl),
 
-                turbo:
-                  Boolean(report.esTurbo) &&
-                  Date.parse(
-                    report.turboVenceEn ?? ''
-                  ) > Date.now(),
-
+                turbo: report.esTurbo,
                 href: `/reportes/${report.id}`,
               },
             ];
@@ -322,7 +302,8 @@ export default function MapaPage() {
     void cargarReportes();
     void cargarAliados();
 
-    return () => controller.abort();
+    const actualizacion = window.setInterval(() => void cargarReportes(), 15000);
+    return () => { controller.abort(); window.clearInterval(actualizacion); };
   }, [consulta]);
 
   // ==========================================

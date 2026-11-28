@@ -6,11 +6,13 @@ import { TarjetaReporte, MascotaReporte } from './components/TarjetaReportes';
 
 import { Sparkles, PlusCircle, Loader2 } from 'lucide-react';
 import BotonReportarProtegido from './components/BotonReportarProtegido';
+import { TarjetaAlertaTurbo } from './components/TarjetaAlertaTurbo';
 import { useRouter } from 'next/navigation';
 import apiClient from '@/lib/api-client';
 
 export default function ReportesPage() {
     const [reportes, setReportes] = useState<MascotaReporte[]>([]);
+    const [alertasTurbo, setAlertasTurbo] = useState<{ id: number; venceEn: string }[]>([]);
     const [cargando, setCargando] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -21,9 +23,8 @@ export default function ReportesPage() {
 
     const router = useRouter();
 
-    const cargarReportes = useCallback(async () => {
-        setCargando(true);
-        setError(null);
+    const cargarReportes = useCallback(async (silencioso = false) => {
+        if (!silencioso) { setCargando(true); setError(null); }
 
         try {
             const params: Record<string, string | number> = {
@@ -47,18 +48,24 @@ export default function ReportesPage() {
                 params.barrioSector = filtroMunicipio;
             }
 
-            const respuesta = await apiClient.get('/reportes', { params });
+            const [respuesta, turbo] = await Promise.all([
+                apiClient.get('/reportes', { params }),
+                apiClient.get<{ id: number; venceEn: string }[]>('/reportes/turbo-destacadas', { timeout: 10000 })
+                    .catch(() => null),
+            ]);
+            setAlertasTurbo(turbo?.data.filter(alerta => Date.parse(alerta.venceEn) > Date.now()) ?? []);
             const datos = respuesta.data?.datos ?? [];
 
             setReportes(datos);
         } catch (err: any) {
+            if (silencioso) return;
             console.error('Error cargando reportes:', err);
             setError(
                 err.response?.data?.message ||
                 'No fue posible cargar los reportes en este momento.'
             );
         } finally {
-            setCargando(false);
+            if (!silencioso) setCargando(false);
         }
     }, [busqueda, filtroEspecie, filtroEstado, filtroMunicipio, router]);
 
@@ -67,8 +74,22 @@ export default function ReportesPage() {
             void cargarReportes();
         }, 300);
 
-        return () => clearTimeout(timer);
+        const actualizacion = window.setInterval(() => void cargarReportes(true), 15000);
+        return () => { clearTimeout(timer); window.clearInterval(actualizacion); };
     }, [cargarReportes]);
+
+    useEffect(() => {
+        if (!alertasTurbo.length) return;
+        const proximo = Math.min(...alertasTurbo.map(alerta => Date.parse(alerta.venceEn)));
+        const timer = window.setTimeout(() => {
+            setAlertasTurbo(actuales => actuales.filter(alerta => Date.parse(alerta.venceEn) > Date.now()));
+        }, Math.max(0, proximo - Date.now()));
+        return () => window.clearTimeout(timer);
+    }, [alertasTurbo]);
+
+    const turboConfirmadas = new Set(alertasTurbo
+        .filter(alerta => Date.parse(alerta.venceEn) > Date.now())
+        .map(alerta => alerta.id));
 
     const handleResetFiltros = () => {
         setBusqueda('');
@@ -140,7 +161,7 @@ export default function ReportesPage() {
                 {!cargando && !error && reportes.length > 0 && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                         {reportes.map((mascota) => (
-                            <TarjetaReporte
+                            mascota.esTurbo && turboConfirmadas.has(Number(mascota.id)) ? <TarjetaAlertaTurbo key={mascota.id} mascota={mascota} /> : <TarjetaReporte
                                 key={mascota.id}
                                 mascota={mascota}
                                 onVerReporte={() => handleVerReporte(mascota.id)}

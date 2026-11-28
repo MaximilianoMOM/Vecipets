@@ -50,6 +50,7 @@ interface ReporteModeracion {
   esTurbo: boolean;
   creadoEn?: string;
   fechaEvento?: string;
+  solicitudesTurbo?: { id: number; estadoPago: string }[];
   usuario?: {
     id: number;
     nombre: string;
@@ -142,26 +143,34 @@ function AdminDashboard() {
   const handleModerarReporte = async (id: number, estadoAprobacion: 'APROBADO' | 'RECHAZADO') => {
     try {
       await apiClient.patch(`/reportes/${id}`, { estadoAprobacion });
-      setReportes((prev) =>
-        prev.map((r) =>
-          r.id === id
-            ? {
-                ...r,
-                estadoAprobacion,
-                estado: estadoAprobacion === 'APROBADO' ? 'PUBLICO' : 'RECHAZADO',
-              }
-            : r
-        )
-      );
+      await cargarReportes();
     } catch (err) {
       console.error('Error al moderar reporte:', err);
+    }
+  };
+
+  const [errorModeracion, setErrorModeracion] = useState<string | null>(null);
+
+  const ejecutarAccion = async (ruta: string, datos?: object) => {
+    setErrorModeracion(null);
+    try {
+      await apiClient.patch(ruta, datos);
+      await cargarReportes();
+    } catch (error: any) {
+      setErrorModeracion(error.response?.data?.message || 'No se pudo completar la acci?n.');
+    }
+  };
+
+  const retirarReporte = (id: number) => {
+    if (window.confirm('?Retirar este reporte de las vistas p?blicas?')) {
+      void ejecutarAccion(`/reportes/${id}/retirar`);
     }
   };
 
   const noLeidasCount = notificaciones.filter((n) => !n.leida).length;
 
   const reportesFiltrados = reportes.filter((r) => {
-    if (filtroModeracion === 'PENDIENTE') return r.estadoAprobacion === 'PENDIENTE';
+    if (filtroModeracion === 'PENDIENTE') return r.estadoAprobacion === 'PENDIENTE' || !!r.solicitudesTurbo?.length;
     if (filtroModeracion === 'PUBLICO') return r.estado === 'PUBLICO';
     return true;
   });
@@ -368,7 +377,7 @@ function AdminDashboard() {
                     : 'bg-white text-slate-600 border border-slate-200'
                 }`}
               >
-                Pendientes ({reportes.filter((r) => r.estadoAprobacion === 'PENDIENTE').length})
+                Pendientes ({reportes.filter((r) => r.estadoAprobacion === 'PENDIENTE' || r.solicitudesTurbo?.length).length})
               </button>
               <button
                 onClick={() => setFiltroModeracion('PUBLICO')}
@@ -393,6 +402,7 @@ function AdminDashboard() {
             </div>
 
             {/* Listado de Reportes */}
+            {errorModeracion && <p role="alert" className="mb-3 text-xs text-rose-700">{errorModeracion}</p>}
             {cargandoReportes ? (
               <div className="bg-white p-12 rounded-3xl border border-slate-200 text-center space-y-2">
                 <Loader2 className="w-8 h-8 text-emerald-600 animate-spin mx-auto" />
@@ -435,7 +445,7 @@ function AdminDashboard() {
                   </div>
 
                   {/* Acciones de Moderación para Reportes Regulares */}
-                  <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
+                  <div className="flex items-center gap-2 flex-wrap w-full md:w-auto shrink-0">
                     <Link
                       href={`/reportes/${reporte.id}`}
                       className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition flex items-center gap-1"
@@ -443,6 +453,30 @@ function AdminDashboard() {
                       <Eye className="w-3.5 h-3.5" /> Ver Detalle
                     </Link>
 
+                    {reporte.estado === 'PUBLICO' && (
+                      <button
+                        type="button"
+                        onClick={() => retirarReporte(reporte.id)}
+                        className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl transition"
+                      >
+                        Retirar
+                      </button>
+                    )}
+                    {reporte.solicitudesTurbo?.map(solicitud => (
+                      <div key={solicitud.id} className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-slate-500">Turbo ? {solicitud.estadoPago === 'APROBADO' ? 'Pago confirmado' : 'Pago pendiente'}</span>
+                        {(['APROBADO', 'RECHAZADO'] as const).map(decision => (
+                          <button key={decision} type="button"
+                            className={decision === 'APROBADO'
+                              ? 'px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition'
+                              : 'px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl transition'}
+                            onClick={() => void ejecutarAccion(`/reportes/${reporte.id}/turbo/${solicitud.id}/moderacion`, { estadoAprobacion: decision })}
+                          >
+                            {decision === 'APROBADO' ? 'Aprobar Turbo' : 'Rechazar Turbo'}
+                          </button>
+                        ))}
+                      </div>
+                    ))}
                     {reporte.estado === 'PENDIENTE' && reporte.estadoAprobacion === 'PENDIENTE' && (
                       <>
                         <button

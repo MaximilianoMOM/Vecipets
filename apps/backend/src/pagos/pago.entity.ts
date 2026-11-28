@@ -29,6 +29,8 @@ export enum ConceptoPago {
   APARTADO_RESERVA = 'APARTADO_RESERVA',
 }
 
+export type ModeracionTurbo = 'PENDIENTE' | 'APROBADO' | 'RECHAZADO';
+
 @Entity('pagos')
 export class Pago {
   @PrimaryGeneratedColumn()
@@ -75,6 +77,9 @@ export class Pago {
     default: EstadoPago.PENDIENTE,
   })
   estado: EstadoPago;
+
+  @Column({ name: 'moderacion_turbo', type: 'varchar', length: 20, nullable: true })
+  moderacionTurbo: ModeracionTurbo | null;
 
   // Reporte asociado cuando el pago corresponde a Alerta Turbo
   @ManyToOne(() => Reporte, {
