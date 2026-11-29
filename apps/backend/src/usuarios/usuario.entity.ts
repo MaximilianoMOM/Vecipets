@@ -73,6 +73,12 @@ export class Usuario {
   })
   intentosVerificacion: number;
 
+  @Column({ name: 'verificacion_ultimo_envio', type: 'timestamptz', nullable: true })
+  verificacionUltimoEnvio: Date | null;
+
+  @Column({ name: 'verificacion_reenvios_diarios', type: 'integer', default: 0 })
+  verificacionReenviosDiarios: number;
+
   @Column({
     name: 'codigo_recuperacion_hash',
     type: 'varchar',

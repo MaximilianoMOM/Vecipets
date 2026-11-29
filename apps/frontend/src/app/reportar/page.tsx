@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 
 import apiClient from '@/lib/api-client';
+import { obtenerUrlImagen } from '@/lib/reporte-imagen';
 import { abrirCheckoutWompi } from '@/lib/wompi-checkout';
 import { locate } from '@/lib/geocoding';
 import { useAuth } from '@/lib/auth-context';
@@ -61,19 +62,6 @@ const COORDENADAS_DEFECTO: Coordenadas = {
   lat: 6.2442,
   lng: -75.5812,
 };
-
-function obtenerUrlImagen(url?: string | null): string {
-  if (!url) return '';
-
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
-  }
-
-  const apiUrl =
-    process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-
-  return `${apiUrl.replace(/\/+$/, '')}${url.startsWith('/') ? '' : '/'}${url}`;
-}
 
 // ======================================================
 // FORMULARIO PRINCIPAL
@@ -325,7 +313,7 @@ function FormularioReportarContenido() {
 
             if (rep.imagenUrl) {
               setPreviewImagen(
-                obtenerUrlImagen(rep.imagenUrl)
+                obtenerUrlImagen(rep.imagenUrl) ?? null
               );
             }
 

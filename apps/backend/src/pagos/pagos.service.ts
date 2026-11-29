@@ -1,3 +1,5 @@
+import { DURACION_TURBO_MS, finPublicacion } from '../reportes/vigencia-publicacion';
+import { activarTurbo, turboActivo } from '../notificaciones/activacion-turbo';
 
 import {
   Injectable,
@@ -41,7 +43,6 @@ import { redireccionWompi, reusarCheckoutWompi } from './wompi-redirect';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 
 const PRECIO_TURBO_CENTAVOS = 1500000;
-const DURACION_TURBO_DIAS = 7;
 
 export function referenciaOriginalPago(referencia: string): string {
   return referencia.replace(/_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, '');
@@ -97,6 +98,8 @@ export class PagosService {
     if (
       reporte.estado === EstadoReporte.RECHAZADO ||
       reporte.estado === EstadoReporte.CERRADO ||
+      reporte.estado === EstadoReporte.RESUELTO ||
+      reporte.tipo !== 'PERDIDA' ||
       reporte.estadoAprobacion === EstadoAprobacionReporte.RECHAZADO
     ) {
       throw new BadRequestException(
@@ -116,6 +119,16 @@ export class PagosService {
     return this.dataSource.transaction(async (manager) => {
       await manager.query('SELECT id FROM reportes WHERE id = $1 FOR UPDATE', [reporteId]);
       const vigente = await manager.findOneOrFail(Reporte, { where: { id: reporteId } });
+      if (vigente.estado !== EstadoReporte.PUBLICO && vigente.estado !== EstadoReporte.PENDIENTE) {
+        throw new ConflictException('El reporte ya no admite una Alerta Turbo.');
+      }
+      const limiteCheckout = vigente.publicadoEn == null
+        ? null
+        : finPublicacion(vigente.publicadoEn).getTime() - DURACION_TURBO_MS;
+      if (vigente.estado === EstadoReporte.PUBLICO &&
+          (limiteCheckout === null || limiteCheckout <= Date.now())) {
+        throw new ConflictException('No se pueden confirmar siete d?as de vigencia p?blica para este reporte.');
+      }
       const ultimo = await this.buscarUltimoPagoTurbo(usuarioId, reporteId, manager);
       if (vigente.esTurbo && vigente.turboVenceEn && vigente.turboVenceEn > new Date()) {
         throw new ConflictException('Este reporte ya tiene una Alerta Turbo activa.');
@@ -126,13 +139,6 @@ export class PagosService {
       ) {
         throw new ConflictException(MENSAJE_PAGO_EN_CONFIRMACION);
       }
-      if (vigente.esTurbo && vigente.turboVenceEn && vigente.turboVenceEn <= new Date()) {
-        vigente.esTurbo = false;
-        vigente.turboActivadaEn = null;
-        vigente.turboVenceEn = null;
-        await manager.save(Reporte, vigente);
-      }
-
       if (ultimo && !renovacion) await this.verificarHistorialBloqueado(ultimo, manager);
 
       if (ultimo && resultadoAnterior === 'disponible') {
@@ -163,6 +169,7 @@ export class PagosService {
 
       const { checkout, checkoutUrl } = this.wompiService.prepararCheckout(
         referencia, montoCentavos, moneda, redirectUrl,
+        limiteCheckout === null ? undefined : new Date(limiteCheckout).toISOString(),
       );
 
       const pago = manager.create(Pago, {
@@ -173,6 +180,7 @@ export class PagosService {
         concepto: ConceptoPago.ALERTA_TURBO,
         estado: EstadoPago.PENDIENTE,
         reporte: vigente,
+        moderacionTurbo: vigente.estado === EstadoReporte.PUBLICO ? 'PENDIENTE' : null,
         checkoutUrl,
       });
 
@@ -833,72 +841,19 @@ export class PagosService {
           reserva?.estado !== EstadoReservaJornada.CONFIRMADA;
       }
 
-      // Turbo solo se activa en la primera aprobación del pago.
-
-      // Turbo solo se activa en la primera aprobación del pago.
-      // Una segunda transacción aprobada no extiende su duración.
-      const esPrimeraAprobacion =
-        nuevoEstado === EstadoPago.APROBADO &&
-        !pagoYaEstabaAprobado &&
-        !yaExistiaIntentoAprobado &&
-        !aprobacionesOtrasReferencias.length;
-
-      if (
-        esPrimeraAprobacion &&
-        pago.concepto === ConceptoPago.ALERTA_TURBO &&
-        reporteId !== null
-      ) {
-        const reportesBloqueados = await queryRunner.manager.query(
-          `SELECT id
-           FROM reportes
-           WHERE id = $1
-           FOR UPDATE`,
-          [reporteId],
-        );
-
-        if (reportesBloqueados.length) {
-          const reporte = await queryRunner.manager.findOne(Reporte, {
-            where: { id: reporteId },
-            relations: { usuario: true },
+      if (nuevoEstado === EstadoPago.APROBADO && !requiereRevision && pago.concepto === ConceptoPago.ALERTA_TURBO && reporteId !== null) {
+        if (!pagoYaEstabaAprobado) await activarTurbo(queryRunner.manager, reporteId);
+        if (!pagoYaEstabaAprobado && !yaExistiaIntentoAprobado && !aprobacionesOtrasReferencias.length) {
+          await this.notificacionesService.registrarNotificacionPagoTurbo({
+            titulo: 'Nuevo pago de Alerta Turbo',
+            usuarioNombre: pago.usuario?.nombre || 'Ciudadano VeciPets',
+            reporteId,
+            monto: '$15.000 COP',
+            referencia: pago.referencia,
+            fechaPago: new Date(),
+            estado: 'Aprobado',
+            enlaceReporte: `/reportes/${reporteId}`,
           });
-
-          if (reporte && !(reporte.esTurbo && reporte.turboVenceEn && reporte.turboVenceEn > new Date())) {
-            const fechaActivacion = new Date();
-            const fechaVencimiento = new Date(fechaActivacion);
-            fechaVencimiento.setDate(
-              fechaVencimiento.getDate() + DURACION_TURBO_DIAS,
-            );
-
-            // 1. Activar Alerta Turbo por 7 días
-            reporte.esTurbo = true;
-            reporte.turboActivadaEn = fechaActivacion;
-            reporte.turboVenceEn = fechaVencimiento;
-
-            // 2. NO publicar automáticamente: el reporte permanece como borrador/pendiente
-            // hasta que el usuario presione el botón "Publicar reporte", tras lo cual
-            // quedará pendiente de aprobación por el administrador.
-            reporte.estado = EstadoReporte.PENDIENTE;
-            reporte.estadoAprobacion = EstadoAprobacionReporte.PENDIENTE;
-
-            await queryRunner.manager.save(Reporte, reporte);
-
-            // 3. Generar notificación informativa para el administrador
-            const usuarioNombre =
-              reporte.usuario?.nombre ||
-              pago.usuario?.nombre ||
-              'Ciudadano VeciPets';
-
-            await this.notificacionesService.registrarNotificacionPagoTurbo({
-              titulo: 'Nuevo pago de Alerta Turbo',
-              usuarioNombre,
-              reporteId: reporte.id,
-              monto: '$15.000 COP',
-              referencia: pago.referencia,
-              fechaPago: fechaActivacion,
-              estado: 'Aprobado',
-              enlaceReporte: `/reportes/${reporte.id}`,
-            });
-          }
         }
       }
 
@@ -1016,26 +971,24 @@ export class PagosService {
     // Caso 1: Se recibió identificador de transacción desde Wompi
     if (transactionId && typeof transactionId === 'string' && transactionId.trim()) {
       const idTx = transactionId.trim();
+      if (idTx.length > 100) {
+        throw new BadRequestException('Identificador de transacción no válido.');
+      }
 
       // Consultar directamente a Wompi la transacción real
       const transaccion = await this.wompiService.consultarTransaccion(idTx);
 
-      if (!transaccion || !transaccion.reference) {
+      if (transaccion?.id !== idTx || !transaccion.reference) {
         throw new BadRequestException('Transacción no válida en Wompi.');
       }
 
       // Buscar el pago por referencia única
       const pago = await this.pagoRepository.findOne({
-        where: { referencia: transaccion.reference },
-        relations: { reporte: true, usuario: true },
+        where: { referencia: transaccion.reference, usuario: { id: usuarioId } },
       });
 
       if (!pago) {
         throw new NotFoundException('No se encontró el pago asociado a la transacción.');
-      }
-
-      if (pago.usuario.id !== usuarioId) {
-        throw new ForbiddenException('No tienes permiso para verificar este pago.');
       }
 
       // Procesar e idempotentemente actualizar estado
@@ -1098,8 +1051,19 @@ export class PagosService {
       const requiereRevision = esApartado && aprobado &&
         reservaInfo?.estado !== EstadoReservaJornada.CONFIRMADA;
 
+      const reporte = pagoActualizado?.reporte;
+      const alertaTurbo = pago.concepto !== ConceptoPago.ALERTA_TURBO || !reporte
+        ? null
+        : {
+            activa: turboActivo(reporte),
+            pendienteModeracion: reporte.estado === EstadoReporte.PENDIENTE &&
+              reporte.estadoAprobacion === EstadoAprobacionReporte.PENDIENTE,
+          };
+
       return {
         aprobado,
+        intentoEstado: resultado.intento.estado,
+        alertaTurbo,
         ...((esApartado || resultado.requiereRevision) && { requiereRevision: requiereRevision || resultado.requiereRevision }),
         estado: pagoActualizado?.estado ?? EstadoPago.PENDIENTE,
         concepto: pago.concepto,
@@ -1108,7 +1072,7 @@ export class PagosService {
               ? (requiereRevision
                   ? MENSAJE_RESERVA_EN_REVISION
                   : '¡Tu cupo ha sido reservado exitosamente!')
-              : 'Pago aprobado. Alerta Turbo activada para este reporte')
+              : 'Pago aprobado. La vigencia de Alerta Turbo requiere que el reporte esté aprobado y público.')
           : `El pago se encuentra en estado ${pagoActualizado?.estado}.`,
         reporteId: pagoActualizado?.reporte?.id,
         reserva: reservaInfo,
@@ -1138,7 +1102,7 @@ export class PagosService {
         aprobado,
         estado: pago.estado,
         mensaje: aprobado
-          ? 'Pago aprobado. Alerta Turbo activada para este reporte'
+          ? 'Pago aprobado. La vigencia de Alerta Turbo requiere que el reporte esté aprobado y público.'
           : `El pago se encuentra en estado ${pago.estado}.`,
         reporteId: pago.reporte?.id,
         pagoId: pago.id,

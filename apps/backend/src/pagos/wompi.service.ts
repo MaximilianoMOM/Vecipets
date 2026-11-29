@@ -2,6 +2,7 @@
 import {
   Injectable,
   InternalServerErrorException,
+  NotFoundException,
 } from '@nestjs/common';
 
 import { ConfigService } from '@nestjs/config';
@@ -214,6 +215,7 @@ export class WompiService {
 
     const resultado: RespuestaTransaccionWompi = await this.solicitarDatos(
       `/transactions/${encodeURIComponent(transactionId.trim())}`,
+      true,
     );
 
     if (
@@ -228,7 +230,7 @@ export class WompiService {
     return resultado.data;
   }
 
-  private async solicitarDatos(ruta: string) {
+  private async solicitarDatos(ruta: string, transaccionIndividual = false) {
     let respuesta: Response;
 
     try {
@@ -244,6 +246,10 @@ export class WompiService {
       throw new InternalServerErrorException(
         'No fue posible comunicarse con Wompi.',
       );
+    }
+
+    if (transaccionIndividual && respuesta.status === 404) {
+      throw new NotFoundException('No se encontró la transacción en Wompi.');
     }
 
     if (!respuesta.ok) {

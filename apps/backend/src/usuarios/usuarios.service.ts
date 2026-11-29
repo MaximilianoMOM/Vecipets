@@ -1,19 +1,20 @@
+
 import {
   Injectable,
+  Logger,
   BadRequestException,
   ConflictException,
   NotFoundException,
   InternalServerErrorException,
   UnauthorizedException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
   randomInt,
   createHash,
+  createHmac,
   timingSafeEqual,
 } from 'crypto';
 import * as bcrypt from 'bcrypt';
@@ -25,10 +26,37 @@ import { CrearUsuarioDto } from './dto/crear-usuario.dto';
 import { LoginDto } from './dto/login.dto';
 import { RestablecerContrasenaDto } from './dto/restablecer-contrasena.dto';
 import { CorreoService } from './correo.service';
-import { enlaceSocialValido, mensajeSinRedes, redesSociales, type RedSocial, type SolicitudEstablecimiento } from './solicitud-establecimiento';
+import {
+  enlaceSocialValido,
+  mensajeSinRedes,
+  redesSociales,
+  type RedSocial,
+  type SolicitudEstablecimiento,
+} from './solicitud-establecimiento';
+
+const VIGENCIA_VERIFICACION_MS = 5 * 60_000;
+const ESPERA_REENVIO_MS = 60_000;
+const MAX_REENVIOS_DIARIOS = 5;
+const MAX_INTENTOS_VERIFICACION = 3;
+
+const fechaBogota = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Bogota',
+  dateStyle: 'short',
+});
+
+const RESPUESTA_VERIFICACION =
+  'Si el correo necesita verificación y la solicitud está disponible, recibirás un código. Revisa también el correo no deseado.';
+
+const ERROR_CODIGO_RECUPERACION =
+  'El correo o el código no son válidos. Si el código venció o agotaste los intentos, solicita otro cuando esté disponible.';
+
+const ERROR_CODIGO_VERIFICACION =
+  'El correo o el código no son válidos. Si el código venció o agotaste los intentos, solicita uno nuevo.';
 
 @Injectable()
 export class UsuariosService {
+  private readonly logger = new Logger(UsuariosService.name);
+
   constructor(
     @InjectRepository(Usuario)
     private readonly usuariosRepository: Repository<Usuario>,
@@ -36,7 +64,10 @@ export class UsuariosService {
     private readonly jwtService: JwtService,
   ) {}
 
-  private establecerCookieSesion(respuesta: Response, accessToken: string): void {
+  private establecerCookieSesion(
+    respuesta: Response,
+    accessToken: string,
+  ): void {
     const esProduccion = process.env.NODE_ENV === 'production';
 
     respuesta.cookie('vecipets_access_token', accessToken, {
@@ -81,9 +112,11 @@ export class UsuariosService {
     };
   }
 
+  // SUSPENDER O REACTIVAR USUARIO
   async cambiarSuspension(id: number, suspendido: boolean) {
     const anterior = suspendido ? 'APROBADO' : 'INACTIVO';
     const siguiente = suspendido ? 'INACTIVO' : 'APROBADO';
+
     const resultado = await this.usuariosRepository
       .createQueryBuilder()
       .update(Usuario)
@@ -97,45 +130,81 @@ export class UsuariosService {
     }
 
     const usuario = await this.obtenerPorId(id);
+
     if (!usuario) {
       throw new NotFoundException('Usuario no encontrado.');
     }
+
     if (usuario.rol === 'ADMINISTRADOR') {
-      throw new ForbiddenException('No se pueden suspender cuentas de administrador.');
+      throw new ForbiddenException(
+        'No se pueden suspender cuentas de administrador.',
+      );
     }
+
     if (usuario.estadoAprobacion !== siguiente) {
-      throw new ConflictException('El estado actual de la cuenta no permite esta acción.');
+      throw new ConflictException(
+        'El estado actual de la cuenta no permite esta acción.',
+      );
     }
+
     return { id, estadoAprobacion: siguiente };
   }
 
-  async moderarAliado(id: number, estado: 'APROBADO' | 'RECHAZADO') {
-    const resultado = await this.usuariosRepository.update({
-      id,
-      rol: In(['REFUGIO', 'VETERINARIA']),
-      estadoAprobacion: 'PENDIENTE',
-    }, { estadoAprobacion: estado });
+  // APROBAR O RECHAZAR ALIADOS
+  async moderarAliado(
+    id: number,
+    estado: 'APROBADO' | 'RECHAZADO',
+  ) {
+    const resultado = await this.usuariosRepository.update(
+      {
+        id,
+        rol: In(['REFUGIO', 'VETERINARIA']),
+        estadoAprobacion: 'PENDIENTE',
+      },
+      { estadoAprobacion: estado },
+    );
 
-    if (resultado.affected) return { id, estadoAprobacion: estado };
+    if (resultado.affected) {
+      return { id, estadoAprobacion: estado };
+    }
 
     const cuenta = await this.obtenerPorId(id);
-    if (!cuenta) throw new NotFoundException('Usuario no encontrado.');
-    if (cuenta.rol !== 'REFUGIO' && cuenta.rol !== 'VETERINARIA') {
-      throw new ForbiddenException('La cuenta no corresponde a un aliado.');
+
+    if (!cuenta) {
+      throw new NotFoundException('Usuario no encontrado.');
     }
+
+    if (
+      cuenta.rol !== 'REFUGIO' &&
+      cuenta.rol !== 'VETERINARIA'
+    ) {
+      throw new ForbiddenException(
+        'La cuenta no corresponde a un aliado.',
+      );
+    }
+
     if (cuenta.estadoAprobacion !== estado) {
-      throw new ConflictException('La solicitud del aliado ya fue revisada.');
+      throw new ConflictException(
+        'La solicitud del aliado ya fue revisada.',
+      );
     }
+
     return { id, estadoAprobacion: estado };
   }
 
   private comprobarAcceso(estadoAprobacion: string): void {
     if (estadoAprobacion === 'INACTIVO') {
-      throw new ForbiddenException('Tu cuenta está suspendida. Contacta con VeciPets.');
+      throw new ForbiddenException(
+        'Tu cuenta está suspendida. Contacta con VeciPets.',
+      );
     }
+
     if (estadoAprobacion === 'RECHAZADO') {
-      throw new ForbiddenException('La solicitud de tu cuenta fue rechazada. Contacta con VeciPets.');
+      throw new ForbiddenException(
+        'La solicitud de tu cuenta fue rechazada. Contacta con VeciPets.',
+      );
     }
+
     if (estadoAprobacion !== 'APROBADO') {
       throw new ForbiddenException(
         'Tu cuenta está pendiente de aprobación por el administrador.',
@@ -144,78 +213,272 @@ export class UsuariosService {
   }
 
   // REGISTRO
-  async crear(datos: CrearUsuarioDto): Promise<{ mensaje: string }> {
-    const solicitudEstablecimiento = datos.rol === 'CIUDADANO' ? null : this.validarEstablecimiento(datos.establecimiento);
+  async crear(
+    datos: CrearUsuarioDto,
+  ): Promise<{ mensaje: string }> {
+    const solicitudEstablecimiento =
+      datos.rol === 'CIUDADANO'
+        ? null
+        : this.validarEstablecimiento(datos.establecimiento);
+
     const correo = datos.correo.trim().toLowerCase();
 
-    const existente = await this.usuariosRepository.findOneBy({ correo });
+    const codigo = this.nuevoCodigo(correo, 'verificar');
+    const passwordHash = await bcrypt.hash(datos.password, 12);
+    const ahora = new Date();
 
-    if (existente) {
-      throw new ConflictException('Este correo ya está registrado.');
+    const insercion = await this.usuariosRepository
+      .createQueryBuilder()
+      .insert()
+      .into(Usuario)
+      .values({
+        nombre: datos.nombre.trim(),
+        correo,
+        passwordHash,
+        rol: datos.rol,
+        solicitudEstablecimiento,
+        estadoAprobacion:
+          datos.rol === 'CIUDADANO' ? 'APROBADO' : 'PENDIENTE',
+        correoVerificado: false,
+        codigoVerificacionHash: codigo.hash,
+        codigoVerificacionExpira: new Date(
+          ahora.getTime() + VIGENCIA_VERIFICACION_MS,
+        ),
+        verificacionUltimoEnvio: ahora,
+      })
+      .orIgnore()
+      .returning('id')
+      .execute();
+
+    if (insercion.raw.length > 0) {
+      this.enviarVerificacionEnSegundoPlano(
+        correo,
+        codigo.valor,
+      );
     }
 
-    const codigo = randomInt(100000, 1000000).toString();
+    return { mensaje: RESPUESTA_VERIFICACION };
+  }
 
-    const codigoHash = createHash('sha256')
-      .update(codigo)
-      .digest('hex');
+  // REENVIAR CÓDIGO DE VERIFICACIÓN
+  async reenviarVerificacion(
+    correo: string,
+  ): Promise<{ mensaje: string; esperaSegundos: number }> {
+    const normalizado = correo.trim().toLowerCase();
 
-    const passwordHash = await bcrypt.hash(datos.password, 12);
-    const esCiudadano = datos.rol === 'CIUDADANO';
+    const codigo =
+      await this.usuariosRepository.manager.transaction(
+        async (manager) => {
+          const usuario = await manager.findOne(Usuario, {
+            where: { correo: normalizado },
+            lock: { mode: 'pessimistic_write' },
+          });
 
-    const usuario = this.usuariosRepository.create({
-      nombre: datos.nombre.trim(),
-      correo,
-      passwordHash,
-      rol: datos.rol,
-      solicitudEstablecimiento,
-      estadoAprobacion: esCiudadano ? 'APROBADO' : 'PENDIENTE',
-      correoVerificado: false,
-      codigoVerificacionHash: codigoHash,
-      codigoVerificacionExpira: new Date(Date.now() + 5 * 60 * 1000),
-      intentosVerificacion: 0,
-    });
+          if (!usuario || usuario.correoVerificado) {
+            return null;
+          }
 
-    await this.usuariosRepository.save(usuario);
+          const ahora = new Date();
+          const ultimo = usuario.verificacionUltimoEnvio;
 
-    try {
-      await this.correoService.enviarCodigo(correo, codigo);
-    } catch {
-      throw new InternalServerErrorException(
-        'No se pudo enviar el código. Intenta nuevamente más tarde.',
+          if (
+            ultimo &&
+            ahora.getTime() - ultimo.getTime() < ESPERA_REENVIO_MS
+          ) {
+            return null;
+          }
+
+          const reenviados =
+            ultimo &&
+            fechaBogota.format(ultimo) === fechaBogota.format(ahora)
+              ? usuario.verificacionReenviosDiarios
+              : 0;
+
+          if (reenviados >= MAX_REENVIOS_DIARIOS) {
+            return null;
+          }
+
+          const nuevo = this.nuevoCodigo(
+            normalizado,
+            'verificar',
+            usuario.codigoVerificacionHash,
+          );
+
+          await manager.update(Usuario, usuario.id, {
+            codigoVerificacionHash: nuevo.hash,
+            codigoVerificacionExpira: new Date(
+              ahora.getTime() + VIGENCIA_VERIFICACION_MS,
+            ),
+            intentosVerificacion: 0,
+            verificacionUltimoEnvio: ahora,
+            verificacionReenviosDiarios: reenviados + 1,
+          });
+
+          return nuevo.valor;
+        },
+      );
+
+    if (codigo) {
+      this.enviarVerificacionEnSegundoPlano(
+        normalizado,
+        codigo,
       );
     }
 
     return {
-      mensaje: 'Registro creado. Revisa tu correo para verificar tu cuenta.',
+      mensaje: RESPUESTA_VERIFICACION,
+      esperaSegundos: ESPERA_REENVIO_MS / 1000,
     };
   }
 
-  private validarEstablecimiento(datos: unknown): SolicitudEstablecimiento {
-    const campos = datos && typeof datos === 'object' && !Array.isArray(datos)
-      ? datos as Record<string, unknown>
-      : {};
-    const nombre = typeof campos.nombre === 'string' ? campos.nombre.trim() : '';
-    const direccion = typeof campos.direccion === 'string' ? campos.direccion.trim() : '';
-    if (!nombre || nombre.length > 100) {
-      throw new BadRequestException('Ingresa el nombre del establecimiento (máximo 100 caracteres).');
-    }
-    if (!direccion || direccion.length > 180) {
-      throw new BadRequestException('Ingresa la dirección del establecimiento (máximo 180 caracteres).');
+  // ENVÍO DE CORREO EN SEGUNDO PLANO
+  private enviarVerificacionEnSegundoPlano(
+    correo: string,
+    codigo: string,
+  ): void {
+    // La respuesta HTTP es la misma aunque el proveedor
+    // rechace o demore el envío.
+
+    void this.correoService
+      .enviarCodigo(correo, codigo)
+      .catch(() => {
+        this.logger.warn(
+          'No se pudo entregar un código de verificación.',
+        );
+      });
+  }
+
+  // PROTEGER CÓDIGOS MEDIANTE HASH
+  private hashCodigo(
+    correo: string,
+    codigo: string,
+    proposito: 'verificar' | 'recuperar',
+    anterior?: string | null,
+  ): string {
+    if (anterior && /^[a-f0-9]{64}$/.test(anterior)) {
+      return createHash('sha256')
+        .update(codigo)
+        .digest('hex');
     }
 
-    const solicitud: SolicitudEstablecimiento = { nombre, direccion };
+    const secreto = process.env.JWT_SECRET;
+
+    if (!secreto) {
+      throw new InternalServerErrorException(
+        'La verificación no está disponible.',
+      );
+    }
+
+    return (
+      'v1:' +
+      createHmac('sha256', secreto)
+        .update(
+          'vecipets:' +
+            proposito +
+            ':' +
+            correo +
+            ':' +
+            codigo,
+        )
+        .digest('hex')
+    );
+  }
+
+  // GENERAR CÓDIGO DE SEIS DÍGITOS
+  private nuevoCodigo(
+    correo: string,
+    proposito: 'verificar' | 'recuperar',
+    anterior?: string | null,
+  ) {
+    let valor: string;
+
+    do {
+      valor = String(randomInt(100000, 1000000));
+    } while (
+      anterior &&
+      this.hashCodigo(
+        correo,
+        valor,
+        proposito,
+        anterior,
+      ) === anterior
+    );
+
+    return {
+      valor,
+      hash: this.hashCodigo(correo, valor, proposito),
+    };
+  }
+
+  // VALIDAR VETERINARIAS Y REFUGIOS
+  private validarEstablecimiento(
+    datos: unknown,
+  ): SolicitudEstablecimiento {
+    const campos =
+      datos &&
+      typeof datos === 'object' &&
+      !Array.isArray(datos)
+        ? (datos as Record<string, unknown>)
+        : {};
+
+    const nombre =
+      typeof campos.nombre === 'string'
+        ? campos.nombre.trim()
+        : '';
+
+    const direccion =
+      typeof campos.direccion === 'string'
+        ? campos.direccion.trim()
+        : '';
+
+    if (!nombre || nombre.length > 100) {
+      throw new BadRequestException(
+        'Ingresa el nombre del establecimiento (máximo 100 caracteres).',
+      );
+    }
+
+    if (!direccion || direccion.length > 180) {
+      throw new BadRequestException(
+        'Ingresa la dirección del establecimiento (máximo 180 caracteres).',
+      );
+    }
+
+    const solicitud: SolicitudEstablecimiento = {
+      nombre,
+      direccion,
+    };
+
     let tieneRed = false;
+
     for (const red of Object.keys(redesSociales) as RedSocial[]) {
       const valor = campos[red];
-      if (valor == null || (typeof valor === 'string' && !valor.trim())) continue;
-      if (typeof valor !== 'string' || !enlaceSocialValido(valor.trim(), red)) {
-        throw new BadRequestException('Ingresa un enlace válido de ' + redesSociales[red] + '.');
+
+      if (
+        valor == null ||
+        (typeof valor === 'string' && !valor.trim())
+      ) {
+        continue;
       }
+
+      if (
+        typeof valor !== 'string' ||
+        !enlaceSocialValido(valor.trim(), red)
+      ) {
+        throw new BadRequestException(
+          'Ingresa un enlace válido de ' +
+            redesSociales[red] +
+            '.',
+        );
+      }
+
       solicitud[red] = valor.trim();
       tieneRed = true;
     }
-    if (!tieneRed) throw new BadRequestException(mensajeSinRedes);
+
+    if (!tieneRed) {
+      throw new BadRequestException(mensajeSinRedes);
+    }
+
     return solicitud;
   }
 
@@ -223,66 +486,78 @@ export class UsuariosService {
   async verificarCorreo(
     correo: string,
     codigo: string,
-  ): Promise<{ mensaje: string; estadoAprobacion?: string }> {
-    const correoNormalizado = correo.trim().toLowerCase();
+  ): Promise<{
+    mensaje: string;
+    estadoAprobacion?: string;
+  }> {
+    const normalizado = correo.trim().toLowerCase();
 
-    const usuario = await this.usuariosRepository.findOneBy({
-      correo: correoNormalizado,
-    });
+    const estadoAprobacion =
+      await this.usuariosRepository.manager.transaction(
+        async (manager) => {
+          const usuario = await manager.findOne(Usuario, {
+            where: { correo: normalizado },
+            lock: { mode: 'pessimistic_write' },
+          });
 
-    if (!usuario) {
+          if (
+            !usuario ||
+            usuario.correoVerificado ||
+            !usuario.codigoVerificacionHash ||
+            !usuario.codigoVerificacionExpira ||
+            usuario.codigoVerificacionExpira.getTime() <=
+              Date.now() ||
+            usuario.intentosVerificacion >=
+              MAX_INTENTOS_VERIFICACION
+          ) {
+            return null;
+          }
+
+          const esperado = Buffer.from(
+            usuario.codigoVerificacionHash,
+          );
+
+          const recibido = Buffer.from(
+            this.hashCodigo(
+              normalizado,
+              codigo,
+              'verificar',
+              usuario.codigoVerificacionHash,
+            ),
+          );
+
+          if (
+            esperado.length !== recibido.length ||
+            !timingSafeEqual(esperado, recibido)
+          ) {
+            await manager.update(Usuario, usuario.id, {
+              intentosVerificacion:
+                usuario.intentosVerificacion + 1,
+            });
+
+            return null;
+          }
+
+          await manager.update(Usuario, usuario.id, {
+            correoVerificado: true,
+            codigoVerificacionHash: null,
+            codigoVerificacionExpira: null,
+            intentosVerificacion: 0,
+          });
+
+          return usuario.estadoAprobacion;
+        },
+      );
+
+    if (!estadoAprobacion) {
       throw new UnauthorizedException(
-        'El correo o el código no son válidos.',
+        ERROR_CODIGO_VERIFICACION,
       );
     }
-
-    if (usuario.correoVerificado) {
-      return { mensaje: 'El correo ya está verificado.' };
-    }
-
-    if (
-      !usuario.codigoVerificacionExpira ||
-      usuario.codigoVerificacionExpira.getTime() <= Date.now() ||
-      !usuario.codigoVerificacionHash
-    ) {
-      throw new UnauthorizedException(
-        'El código venció. Solicita uno nuevo.',
-      );
-    }
-
-    if (usuario.intentosVerificacion >= 3) {
-      throw new UnauthorizedException(
-        'Superaste los intentos permitidos. Solicita un nuevo código.',
-      );
-    }
-
-    const codigoHash = createHash('sha256')
-      .update(codigo)
-      .digest('hex');
-
-    const coincide = timingSafeEqual(
-      Buffer.from(codigoHash, 'hex'),
-      Buffer.from(usuario.codigoVerificacionHash, 'hex'),
-    );
-
-    if (!coincide) {
-      await this.usuariosRepository.increment({ id: usuario.id }, 'intentosVerificacion', 1);
-
-      throw new UnauthorizedException(
-        'El correo o el código no son válidos.',
-      );
-    }
-
-    await this.usuariosRepository.update(usuario.id, {
-      correoVerificado: true,
-      codigoVerificacionHash: null,
-      codigoVerificacionExpira: null,
-      intentosVerificacion: 0,
-    });
 
     return {
       mensaje: 'Correo verificado correctamente.',
-      estadoAprobacion: usuario.estadoAprobacion,
+      estadoAprobacion,
     };
   }
 
@@ -290,18 +565,26 @@ export class UsuariosService {
   async login(datos: LoginDto, respuesta: Response) {
     const correo = datos.correo.trim().toLowerCase();
 
-    const usuario = await this.usuariosRepository.findOneBy({ correo });
+    const usuario =
+      await this.usuariosRepository.findOneBy({ correo });
 
     if (
       !usuario ||
       !usuario.passwordHash ||
-      !(await bcrypt.compare(datos.password, usuario.passwordHash))
+      !(await bcrypt.compare(
+        datos.password,
+        usuario.passwordHash,
+      ))
     ) {
-      throw new UnauthorizedException('Correo o contraseña incorrectos.');
+      throw new UnauthorizedException(
+        'Correo o contraseña incorrectos.',
+      );
     }
 
     if (!usuario.correoVerificado) {
-      throw new ForbiddenException('Debes verificar tu correo primero.');
+      throw new ForbiddenException(
+        'Debes verificar tu correo primero.',
+      );
     }
 
     this.comprobarAcceso(usuario.estadoAprobacion);
@@ -313,9 +596,12 @@ export class UsuariosService {
     };
 
     // JWT válido durante 24 horas.
-    const accessToken = await this.jwtService.signAsync(payload, {
-      expiresIn: '1d',
-    });
+    const accessToken = await this.jwtService.signAsync(
+      payload,
+      {
+        expiresIn: '1d',
+      },
+    );
 
     this.establecerCookieSesion(respuesta, accessToken);
 
@@ -348,75 +634,72 @@ export class UsuariosService {
     }).formatToParts(new Date());
 
     const obtenerParte = (tipo: string) =>
-      partesFecha.find((parte) => parte.type === tipo)?.value ?? '';
+      partesFecha.find((parte) => parte.type === tipo)?.value ??
+      '';
 
     const fechaHoy =
       `${obtenerParte('year')}-${obtenerParte('month')}-${obtenerParte('day')}`;
 
-    // Transacción para evitar superar el límite con solicitudes simultáneas.
-    const resultado = await this.usuariosRepository.manager.transaction(
-      async (manager) => {
-        const repositorio = manager.getRepository(Usuario);
+    // Evitar superar el límite con solicitudes simultáneas.
+    const resultado =
+      await this.usuariosRepository.manager.transaction(
+        async (manager) => {
+          const repositorio = manager.getRepository(Usuario);
 
-        const usuario = await repositorio.findOne({
-          where: { correo },
-          lock: { mode: 'pessimistic_write' },
-        });
+          const usuario = await repositorio.findOne({
+            where: { correo },
+            lock: { mode: 'pessimistic_write' },
+          });
 
-        if (!usuario || !usuario.correoVerificado) {
-          return null;
-        }
+          if (!usuario || !usuario.correoVerificado) {
+            return null;
+          }
 
-        // Reiniciar el contador solamente cuando cambia el día.
-        if (usuario.fechaSolicitudesRecuperacion !== fechaHoy) {
-          usuario.solicitudesRecuperacion = 0;
-          usuario.fechaSolicitudesRecuperacion = fechaHoy;
-        }
+          // Reiniciar el contador cuando cambia el día.
+          if (
+            usuario.fechaSolicitudesRecuperacion !== fechaHoy
+          ) {
+            usuario.solicitudesRecuperacion = 0;
+            usuario.fechaSolicitudesRecuperacion = fechaHoy;
+          }
 
-        // Permitir máximo tres solicitudes por día.
-        if (usuario.solicitudesRecuperacion >= 3) {
-          throw new HttpException(
-            'Alcanzaste el máximo de 3 solicitudes de recuperación por día. Intenta nuevamente mañana.',
-            HttpStatus.TOO_MANY_REQUESTS,
+          // Máximo tres solicitudes por día.
+          if (usuario.solicitudesRecuperacion >= 3) {
+            return null;
+          }
+
+          const codigo = this.nuevoCodigo(
+            correo,
+            'recuperar',
+            usuario.codigoRecuperacionHash,
           );
-        }
 
-        const codigo = randomInt(100000, 1000000).toString();
+          usuario.solicitudesRecuperacion += 1;
+          usuario.codigoRecuperacionHash = codigo.hash;
 
-        usuario.solicitudesRecuperacion += 1;
+          usuario.codigoRecuperacionExpira = new Date(
+            Date.now() + 5 * 60 * 1000,
+          );
 
-        usuario.codigoRecuperacionHash = createHash('sha256')
-          .update(codigo)
-          .digest('hex');
+          usuario.intentosRecuperacion = 0;
 
-        usuario.codigoRecuperacionExpira = new Date(
-          Date.now() + 5 * 60 * 1000,
-        );
+          // El bloqueo anterior de 30 minutos deja de controlar el límite.
+          usuario.bloqueoRecuperacionHasta = null;
 
-        usuario.intentosRecuperacion = 0;
+          await repositorio.save(usuario);
 
-        // El bloqueo anterior de 30 minutos deja de controlar el límite.
-        usuario.bloqueoRecuperacionHasta = null;
-
-        await repositorio.save(usuario);
-
-        return { codigo };
-      },
-    );
-
-    if (!resultado) {
-      return { mensaje };
-    }
-
-    try {
-      await this.correoService.enviarCodigoRecuperacion(
-        correo,
-        resultado.codigo,
+          return codigo.valor;
+        },
       );
-    } catch {
-      throw new InternalServerErrorException(
-        'No se pudo enviar el correo de recuperación.',
-      );
+
+    if (resultado) {
+      void this.correoService
+        .enviarCodigoRecuperacion(correo, resultado)
+        .catch(() => {
+          this.logger.warn(
+            'No se pudo entregar un código de recuperación.',
+          );
+        });
     }
 
     return { mensaje };
@@ -428,60 +711,70 @@ export class UsuariosService {
   ): Promise<{ mensaje: string }> {
     const correo = datos.correo.trim().toLowerCase();
 
-    const usuario = await this.usuariosRepository.findOneBy({ correo });
+    const actualizado =
+      await this.usuariosRepository.manager.transaction(
+        async (manager) => {
+          const usuario = await manager.findOne(Usuario, {
+            where: { correo },
+            lock: { mode: 'pessimistic_write' },
+          });
 
-    if (!usuario || !usuario.correoVerificado) {
+          if (
+            !usuario ||
+            !usuario.correoVerificado ||
+            !usuario.codigoRecuperacionHash ||
+            !usuario.codigoRecuperacionExpira ||
+            usuario.codigoRecuperacionExpira.getTime() <=
+              Date.now() ||
+            usuario.intentosRecuperacion >= 3
+          ) {
+            return false;
+          }
+
+          const esperado = Buffer.from(
+            usuario.codigoRecuperacionHash,
+          );
+
+          const recibido = Buffer.from(
+            this.hashCodigo(
+              correo,
+              datos.codigo,
+              'recuperar',
+              usuario.codigoRecuperacionHash,
+            ),
+          );
+
+          if (
+            esperado.length !== recibido.length ||
+            !timingSafeEqual(esperado, recibido)
+          ) {
+            await manager.update(Usuario, usuario.id, {
+              intentosRecuperacion:
+                usuario.intentosRecuperacion + 1,
+            });
+
+            return false;
+          }
+
+          await manager.update(Usuario, usuario.id, {
+            passwordHash: await bcrypt.hash(
+              datos.nuevaContrasena,
+              12,
+            ),
+            codigoRecuperacionHash: null,
+            codigoRecuperacionExpira: null,
+            intentosRecuperacion: 0,
+          });
+
+          return true;
+        },
+      );
+
+    if (!actualizado) {
       throw new UnauthorizedException(
-        'El correo o el código no son válidos.',
+        ERROR_CODIGO_RECUPERACION,
       );
     }
-
-    if (
-      !usuario.codigoRecuperacionHash ||
-      !usuario.codigoRecuperacionExpira ||
-      usuario.codigoRecuperacionExpira.getTime() <= Date.now()
-    ) {
-      throw new UnauthorizedException(
-        'El código venció o no existe. Solicita uno nuevo.',
-      );
-    }
-
-    if (usuario.intentosRecuperacion >= 3) {
-      throw new UnauthorizedException(
-        'Superaste los 3 intentos. Solicita un nuevo código cuando esté permitido.',
-      );
-    }
-
-    const codigoHash = createHash('sha256')
-      .update(datos.codigo)
-      .digest('hex');
-
-    const coincide = timingSafeEqual(
-      Buffer.from(codigoHash, 'hex'),
-      Buffer.from(usuario.codigoRecuperacionHash, 'hex'),
-    );
-
-    if (!coincide) {
-      await this.usuariosRepository.increment({ id: usuario.id }, 'intentosRecuperacion', 1);
-
-      throw new UnauthorizedException(
-        'El correo o el código no son válidos.',
-      );
-    }
-
-    const passwordHash = await bcrypt.hash(
-      datos.nuevaContrasena,
-      12,
-    );
-
-    // Limpiar el código utilizado.
-    // No reiniciar las solicitudes diarias.
-    await this.usuariosRepository.update(usuario.id, {
-      passwordHash,
-      codigoRecuperacionHash: null,
-      codigoRecuperacionExpira: null,
-      intentosRecuperacion: 0,
-    });
 
     return {
       mensaje: 'Tu contraseña fue restablecida correctamente.',
@@ -514,7 +807,7 @@ export class UsuariosService {
       });
     }
 
-    // Si no existe, crear una cuenta ciudadana verificada por Google.
+    // Crear una cuenta ciudadana verificada por Google.
     if (!usuario) {
       usuario = this.usuariosRepository.create({
         nombre: datos.nombre.trim().slice(0, 100),
@@ -551,7 +844,10 @@ export class UsuariosService {
 
       if (!usuario.googleId) {
         this.comprobarAcceso(usuario.estadoAprobacion);
-        await this.usuariosRepository.update(usuario.id, { googleId: datos.googleId });
+
+        await this.usuariosRepository.update(usuario.id, {
+          googleId: datos.googleId,
+        });
       }
     }
 
@@ -564,7 +860,9 @@ export class UsuariosService {
         correo: usuario.correo,
         rol: usuario.rol,
       },
-      { expiresIn: '1d' },
+      {
+        expiresIn: '1d',
+      },
     );
 
     this.establecerCookieSesion(respuesta, accessToken);

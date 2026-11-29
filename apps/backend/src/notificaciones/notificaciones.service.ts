@@ -109,6 +109,19 @@ export class NotificacionesService {
     return nuevaNotificacion;
   }
 
+  async registrarRevisionReporte(reporteId: number, usuarioNombre: string) {
+    return this.registrarNotificacionPagoTurbo({
+      clave: `revision-reporte:${reporteId}`,
+      referencia: `reporte-${reporteId}`,
+      titulo: 'Reporte pendiente de moderaci?n',
+      usuarioNombre,
+      reporteId,
+      monto: '?',
+      fechaPago: new Date(),
+      estado: 'Pendiente',
+    });
+  }
+
   /**
    * Consulta todas las notificaciones administrativas ordenadas de más reciente a más antigua.
    */

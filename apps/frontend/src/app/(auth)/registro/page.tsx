@@ -115,8 +115,6 @@ export default function RegistroPage() {
               ? error.response.data.message
               : 'Revisa los datos. Verifica que la contraseña tenga mínimo 8 caracteres.',
           );
-        } else if (status === 409) {
-          setApiError('Este correo ya está registrado.');
         } else {
           const message = error.response?.data?.message;
           setApiError(

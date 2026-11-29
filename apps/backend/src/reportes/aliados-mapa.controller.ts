@@ -1,3 +1,5 @@
+import { publicacionVigente } from './vigencia-publicacion';
+import { turboActivo } from '../notificaciones/activacion-turbo';
 import { Controller, Get, NotFoundException, Param, ParseIntPipe } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, MoreThan, Repository } from 'typeorm';
@@ -16,7 +18,7 @@ export class AliadosMapaController {
   @Get('reportes')
   async reportes() {
     const rows = await this.dataSource.getRepository(Reporte).find({
-      where: { estado: EstadoReporte.PUBLICO, estadoAprobacion: EstadoAprobacionReporte.APROBADO, latitud: Not(IsNull()), longitud: Not(IsNull()) },
+      where: { estado: EstadoReporte.PUBLICO, estadoAprobacion: EstadoAprobacionReporte.APROBADO, latitud: Not(IsNull()), longitud: Not(IsNull()), publicadoEn: publicacionVigente() },
       select: {
         id: true, nombre: true, especie: true, tipo: true, latitud: true, longitud: true,
         barrioSector: true, ciudad: true, imagenUrl: true, fechaEvento: true,
@@ -24,8 +26,9 @@ export class AliadosMapaController {
       },
       order: { creadoEn: 'DESC', id: 'DESC' },
     });
-    return rows.map((row) => ({
+    return rows.map(({ turboVenceEn, ...row }) => ({
       ...row,
+      esTurbo: turboActivo({ ...row, turboVenceEn, estado: EstadoReporte.PUBLICO, estadoAprobacion: EstadoAprobacionReporte.APROBADO }),
       latitud: Number(Number(row.latitud).toFixed(3)),
       longitud: Number(Number(row.longitud).toFixed(3)),
     }));

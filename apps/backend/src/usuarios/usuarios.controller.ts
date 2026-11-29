@@ -172,6 +172,12 @@ export class UsuariosController {
   }
 
   // VERIFICACIÓN DEL CORREO
+  @Post('reenviar-verificacion')
+  @HttpCode(HttpStatus.ACCEPTED)
+  reenviarVerificacion(@Body() datos: SolicitarRecuperacionDto) {
+    return this.usuariosService.reenviarVerificacion(datos.correo);
+  }
+
   @Post('verificar-correo')
   verificarCorreo(@Body() datos: VerificarCorreoDto) {
     return this.usuariosService.verificarCorreo(

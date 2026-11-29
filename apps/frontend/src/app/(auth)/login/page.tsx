@@ -123,6 +123,9 @@ export default function LoginPage() {
             >
               ¿Olvidaste tu contraseña?
             </a>
+            <a href="/verificar-correo" className="ml-4 text-sm font-medium text-indigo-600 hover:underline">
+              Verificar mi correo
+            </a>
           </div>
 
           {apiError && (

@@ -125,6 +125,11 @@ export class ReportesController {
    * Consultar todos los reportes creados por el usuario de la sesión actual.
    * Debe ir antes de ':id' para evitar colisión de rutas.
    */
+  @Get('turbo-destacadas')
+  obtenerTurboDestacadas() {
+    return this.reportesService.obtenerTurboDestacadas();
+  }
+
   @Get('mis-reportes')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('CIUDADANO')
@@ -178,6 +183,24 @@ export class ReportesController {
    * - Propietario: editar datos o marcar como RESUELTO / CERRADO.
    * - Administrador: aprobar o rechazar reportes enviados a revisión.
    */
+  @Patch(':id/retirar')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR')
+  retirar(@Param('id', ParseIntPipe) id: number) {
+    return this.reportesService.retirar(id);
+  }
+
+  @Patch(':id/turbo/:pagoId/moderacion')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR')
+  moderarTurbo(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('pagoId', ParseIntPipe) pagoId: number,
+    @Body() dto: ActualizarReporteDto,
+  ) {
+    return this.reportesService.moderarTurbo(id, pagoId, dto.estadoAprobacion);
+  }
+
   @Patch(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('CIUDADANO', 'ADMINISTRADOR')

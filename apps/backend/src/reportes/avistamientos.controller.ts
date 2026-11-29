@@ -16,6 +16,8 @@ import { Avistamiento } from './avistamiento.entity';
 import { CrearAvistamientoDto, ModerarAvistamientoDto } from './dto/crear-avistamiento.dto';
 import { EstadoAprobacionReporte, EstadoReporte, Reporte, TipoReporte } from './reporte.entity';
 
+import { publicacionVigente, publicacionVigenteSql } from './vigencia-publicacion';
+
 const reportePublico = {
   tipo: TipoReporte.PERDIDA,
   estadoAprobacion: EstadoAprobacionReporte.APROBADO,
@@ -34,8 +36,7 @@ export class AvistamientosController {
   @Get()
   async listar(@Param('reporteId', ParseIntPipe) reporteId: number) {
     const publicado = await this.dataSource.getRepository(Reporte).existsBy({
-      id: reporteId, tipo: TipoReporte.PERDIDA, estadoAprobacion: EstadoAprobacionReporte.APROBADO,
-      estado: EstadoReporte.PUBLICO,
+      id: reporteId, ...reportePublico, publicadoEn: publicacionVigente(),
     });
     if (!publicado) throw new NotFoundException('Reporte de pérdida no disponible.');
     const resultados = await this.avistamientos.find({
@@ -81,7 +82,7 @@ export class AvistamientosController {
       const usuario = await manager.findOne(Usuario, { where: { id: sesion.sub }, lock: { mode: 'pessimistic_write' } });
       if (!usuario?.correoVerificado) throw new BadRequestException('Verifica tu correo antes de enviar un avistamiento.');
       const reporte = await manager.findOne(Reporte, {
-        where: { id: reporteId, ...reportePublico }, lock: { mode: 'pessimistic_write' },
+        where: { id: reporteId, ...reportePublico, publicadoEn: publicacionVigente() }, lock: { mode: 'pessimistic_write' },
       });
       if (!reporte) throw new NotFoundException('El reporte no acepta avistamientos.');
       const repo = manager.getRepository(Avistamiento);
@@ -109,6 +110,7 @@ export class AvistamientosController {
       .innerJoin('avistamiento.reporte', 'reporte')
       .where('avistamiento.id = :id AND avistamiento.visible = true', { id })
       .andWhere('reporte.id = :reporteId AND reporte.estado = :estado AND reporte.estadoAprobacion = :estadoAprobacion AND reporte.tipo = :tipo', { reporteId, ...reportePublico })
+      .andWhere(publicacionVigenteSql('reporte.publicado_en'))
       .getOne();
     if (!item?.imagen || !item.imagenTipo) throw new NotFoundException('Imagen no disponible.');
     return new StreamableFile(item.imagen, { type: item.imagenTipo });

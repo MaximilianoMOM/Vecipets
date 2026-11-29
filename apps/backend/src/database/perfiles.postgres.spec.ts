@@ -14,13 +14,16 @@ import { Jornada } from '../jornadas/jornada.entity';
 import { JornadasController } from '../jornadas/jornadas.controller';
 import { JornadasService } from '../jornadas/jornadas.service';
 import { EstadoReservaJornada, ReservaJornada } from '../jornadas/reserva-jornada.entity';
+import { NotificacionesTurboController } from '../notificaciones/notificaciones-turbo.controller';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { IntentoPago } from '../pagos/intento-pago.entity';
-import { ConceptoPago, Pago } from '../pagos/pago.entity';
+import { ConceptoPago, EstadoPago, Pago } from '../pagos/pago.entity';
 import { PagosService } from '../pagos/pagos.service';
 import { WompiService } from '../pagos/wompi.service';
+import { AliadoMapa } from '../reportes/aliado-mapa.entity';
+import { AliadosMapaController } from '../reportes/aliados-mapa.controller';
 import { AlmacenamientoService } from '../reportes/almacenamiento.service';
-import { Reporte, TipoReporte } from '../reportes/reporte.entity';
+import { EstadoAprobacionReporte, EstadoReporte, Reporte, TipoReporte } from '../reportes/reporte.entity';
 import { ReportesController } from '../reportes/reportes.controller';
 import { ReportesService } from '../reportes/reportes.service';
 import { Sede } from '../sedes/sede.entity';
@@ -33,8 +36,11 @@ import { ValidacionImagenesService } from '../validacion-imagenes/validacion-ima
 import { CrearSedesAliadas1795708900000 } from './migrations/CrearSedesAliadas1795708900000';
 import { SepararBorradoresDeModeracion1795708800000 } from './migrations/SepararBorradoresDeModeracion1795708800000';
 
+import { activarTurbo } from '../notificaciones/activacion-turbo';
+import { CrearActivacionesTurbo1795710000000 } from './migrations/CrearActivacionesTurbo';
+
 const testUrl = process.env.VECIPETS_PG_TEST_URL;
-const entidades = [Usuario, Reporte, Pago, IntentoPago, Jornada, ReservaJornada, Sede];
+const entidades = [Usuario, Reporte, Pago, IntentoPago, Jornada, ReservaJornada, Sede, AliadoMapa];
 const datosReporte = {
   tipo: TipoReporte.PERDIDA, nombre: 'Mascota de prueba', especie: 'Perro',
   descripcion: 'Se perdió cerca del parque.', fechaEvento: '2026-11-20',
@@ -53,8 +59,15 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
   let api: ReturnType<typeof request>;
   let jwt: JwtService;
   let ciudadano: Usuario;
+  let imagenAprobada = false;
   let borradorId: number;
   let reporteLegadoId: number;
+
+  function adjuntarFoto(solicitud: ReturnType<typeof api.post>, campos: Record<string, string>) {
+    const { imagenUrl: _urlHistorica, ...datos } = campos;
+    for (const [campo, valor] of Object.entries(datos)) solicitud.field(campo, valor);
+    return solicitud.attach('imagen', Buffer.from([0xff, 0xd8, 0xff]), { filename: 'prueba.jpg', contentType: 'image/jpeg' });
+  }
 
   function crearCuenta(rol: string, estadoAprobacion = 'APROBADO') {
     return db.manager.save(Usuario, {
@@ -74,7 +87,7 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
     }
     conexion = await new DataSource({ type: 'postgres', url: testUrl }).initialize();
     await conexion.query(`CREATE SCHEMA "${esquema}"`);
-    db = await new DataSource({ type: 'postgres', url: testUrl, schema: esquema, entities: entidades, synchronize: true }).initialize();
+    db = await new DataSource({ type: 'postgres', url: testUrl, schema: esquema, extra: { options: '-c search_path=' + esquema }, entities: entidades, synchronize: true }).initialize();
     ciudadano = await crearCuenta('CIUDADANO');
     const borrador = await db.manager.save(Reporte, { ...datosReporte, usuario: ciudadano });
     const normal = await db.manager.save(Reporte, { ...datosReporte, usuario: ciudadano });
@@ -92,22 +105,29 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
       await migracion.query('ALTER TABLE reportes DROP COLUMN enviado_revision');
       await new SepararBorradoresDeModeracion1795708800000().up(migracion);
       await new CrearSedesAliadas1795708900000().up(migracion);
+      await new CrearActivacionesTurbo1795710000000().up(migracion);
     } finally {
       await migracion.release();
     }
 
     const modulo = await Test.createTestingModule({
       imports: [JwtModule.register({ secret: randomUUID() })],
-      controllers: [UsuariosController, ReportesController, JornadasController, SedesController],
+      controllers: [UsuariosController, ReportesController, JornadasController, SedesController, NotificacionesTurboController, AliadosMapaController],
       providers: [
         UsuariosService, ReportesService, JornadasService, JwtAuthGuard, RolesGuard,
         { provide: DataSource, useValue: db },
         ...entidades.map((entity) => ({ provide: getRepositoryToken(entity), useValue: db.getRepository(entity) })),
         { provide: CorreoService, useValue: {} },
-        { provide: AlmacenamientoService, useValue: {} },
-        { provide: ValidacionImagenesService, useValue: {} },
+        {
+          provide: AlmacenamientoService,
+          useValue: {
+            validarBuffer: () => 'jpg',
+            guardarImagen: async () => ({ url: 'https://example.test/mascota.jpg', publicId: 'prueba' }),
+          },
+        },
+        { provide: ValidacionImagenesService, useValue: { validarImagenReporte: async () => ({ aprobada: imagenAprobada }) } },
         { provide: PagosService, useValue: {} },
-        { provide: NotificacionesService, useValue: {} },
+        { provide: NotificacionesService, useValue: { registrarRevisionReporte: async () => {} } },
         { provide: WompiService, useValue: {} },
         { provide: ConfigService, useValue: new ConfigService() },
       ],
@@ -131,6 +151,46 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
     }
   });
 
+  it('protege la bandeja y las fechas de Turbo mediante la sesión real', async () => {
+    const [admin, vecina, vecino] = await Promise.all([
+      crearCuenta('ADMINISTRADOR'), crearCuenta('CIUDADANO'), crearCuenta('CIUDADANO'),
+    ]);
+    const reporte = await db.manager.save(Reporte, {
+      ...datosReporte, usuario: ciudadano, latitud: 6.25, longitud: -75.57,
+    });
+    await db.manager.save(Pago, {
+      usuario: ciudadano, reporte, referencia: randomUUID(), concepto: ConceptoPago.ALERTA_TURBO,
+      estado: EstadoPago.APROBADO, montoCentavos: 1500000, wompiTransactionId: randomUUID(),
+    });
+    await api.patch('/reportes/' + reporte.id).set('Cookie', cookie(admin))
+      .send({ estadoAprobacion: 'APROBADO' }).expect(200);
+    const ruta = '/notificaciones/turbo';
+    await api.get(ruta).expect(401);
+    await api.get(ruta).set('Cookie', cookie(admin)).expect(403);
+    const { body: bandeja } = await api.get(ruta).set('Cookie', cookie(vecina)).expect(200);
+    const aviso = bandeja.datos.find((item: { reporteId: number }) => item.reporteId === reporte.id);
+    expect(aviso).toMatchObject({ tipo: 'COMUNIDAD', estado: 'ACTIVA', leidaEn: null });
+    await api.patch(ruta + '/' + aviso.id + '/leida').set('Cookie', cookie(vecino)).expect(404);
+    await api.patch(ruta + '/' + aviso.id + '/leida').set('Cookie', cookie(vecina)).expect(200);
+    const { body: leida } = await api.get(ruta).set('Cookie', cookie(vecina)).expect(200);
+    expect(leida.noLeidas).toBe(bandeja.noLeidas - 1);
+    const { body: detalle } = await api.get('/reportes/' + reporte.id).expect(200);
+    const { body: mapa } = await api.get('/mapa/reportes').expect(200);
+    const datosMapa = mapa.find((item: { id: number }) => item.id === reporte.id);
+    for (const publico of [detalle, datosMapa]) {
+      expect(publico.esTurbo).toBe(true);
+      expect(publico).not.toHaveProperty('turboActivadaEn');
+      expect(publico).not.toHaveProperty('turboVenceEn');
+      expect(publico).not.toHaveProperty('alertaTurbo');
+    }
+    await api.get('/reportes/mis-reportes').expect(401);
+    const { body: propios } = await api.get('/reportes/mis-reportes').set('Cookie', cookie(ciudadano)).expect(200);
+    expect(propios.find((item: { id: number }) => item.id === reporte.id).alertaTurbo)
+      .toMatchObject({ estado: 'ACTIVA', estadoPago: 'APROBADO', montoCentavos: 1500000 });
+    const { body: ajenos } = await api.get('/reportes/mis-reportes').set('Cookie', cookie(vecina)).expect(200);
+    expect(ajenos).toEqual([]);
+  });
+
   it('aplica las migraciones y excluye los borradores Turbo de la moderación', async () => {
     const admin = await crearCuenta('ADMINISTRADOR');
     await api.get('/reportes/moderacion').set('Cookie', cookie(ciudadano, 'ADMINISTRADOR')).expect(403);
@@ -147,8 +207,8 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
     await api.post('/reportes').send(datosReporte).expect(401);
     await api.post('/reportes').set('Cookie', cookie(veterinaria)).send(datosReporte).expect(403);
     const ubicacion = { latitud: '6.2459659', longitud: '-75.5934622' };
-    const { body: alta } = await api.post('/reportes').set('Cookie', cookie(ciudadano))
-      .send({ ...datosReporte, ciudad: 'Medellín', ...ubicacion }).expect(201);
+    const { body: alta } = await adjuntarFoto(api.post('/reportes').set('Cookie', cookie(ciudadano)),
+      { ...datosReporte, ciudad: 'Medellín', ...ubicacion }).expect(201);
     const id = alta.reporte.id;
     expect(alta.reporte.estado).toBe('PENDIENTE');
     expect(alta.reporte.usuario).not.toHaveProperty('passwordHash');
@@ -170,10 +230,74 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
     expect(propios).toContainEqual(expect.objectContaining({ id, estado: 'RESUELTO' }));
   });
 
+
+  it('mantiene el Turbo inicial privado hasta confirmar el pago y revisa por separado un Turbo sobre un reporte p?blico', async () => {
+    const admin = await crearCuenta('ADMINISTRADOR');
+    const inicial = await db.manager.save(Reporte, { ...datosReporte, usuario: ciudadano });
+    const pagoInicial = await db.manager.save(Pago, {
+      usuario: ciudadano, reporte: inicial, concepto: ConceptoPago.ALERTA_TURBO,
+      referencia: randomUUID(), montoCentavos: 1500000, estado: EstadoPago.PENDIENTE,
+    });
+    await api.patch('/reportes/' + inicial.id).set('Cookie', cookie(admin))
+      .send({ estadoAprobacion: 'APROBADO' }).expect(200);
+    await api.get('/reportes/' + inicial.id).expect(403);
+    await db.manager.update(Pago, pagoInicial.id, { estado: EstadoPago.APROBADO, wompiTransactionId: randomUUID() });
+    await db.transaction(manager => activarTurbo(manager, inicial.id));
+    const detalle = await api.get('/reportes/' + inicial.id).expect(200);
+    expect(detalle.body).toMatchObject({ esTurbo: true, estado: 'PUBLICO', publicadoEn: expect.any(String) });
+
+    const normal = await db.manager.save(Reporte, {
+      ...datosReporte, usuario: ciudadano, estado: EstadoReporte.PUBLICO,
+      estadoAprobacion: EstadoAprobacionReporte.APROBADO, publicadoEn: new Date(),
+    });
+    const pago = await db.manager.save(Pago, {
+      usuario: ciudadano, reporte: normal, concepto: ConceptoPago.ALERTA_TURBO, referencia: randomUUID(),
+      montoCentavos: 1500000, estado: EstadoPago.APROBADO, wompiTransactionId: randomUUID(), moderacionTurbo: 'PENDIENTE',
+    });
+    await db.transaction(manager => activarTurbo(manager, normal.id));
+    expect((await api.get('/reportes/' + normal.id).expect(200)).body.esTurbo).toBe(false);
+    const url = '/reportes/' + normal.id + '/turbo/' + pago.id + '/moderacion';
+    await api.patch(url).set('Cookie', cookie(ciudadano)).send({ estadoAprobacion: 'APROBADO' }).expect(403);
+    await api.patch(url).set('Cookie', cookie(admin)).send({ estadoAprobacion: 'APROBADO' }).expect(200);
+    expect((await api.get('/reportes/' + normal.id).expect(200)).body.esTurbo).toBe(true);
+    await api.patch('/reportes/' + normal.id + '/retirar').set('Cookie', cookie(admin)).expect(200);
+    await api.get('/reportes/' + normal.id).expect(403);
+    expect(await db.manager.findOneBy(Pago, { id: pago.id })).toMatchObject({ estado: EstadoPago.APROBADO });
+    const turbo = await api.get('/reportes/turbo-destacadas').expect(200);
+    expect(turbo.body.map((r: Reporte) => r.id)).not.toContain(normal.id);
+  });
+
+  it('publica autom?ticamente, oculta por vencimiento y autoriza el retiro solo a administraci?n', async () => {
+    const admin = await crearCuenta('ADMINISTRADOR');
+    const campos = { ...datosReporte, latitud: '6.24596', longitud: '-75.59346' };
+    let vigente: number;
+    let retirable: number;
+    imagenAprobada = true;
+    try {
+      const alta = await adjuntarFoto(api.post('/reportes').set('Cookie', cookie(ciudadano)), campos).expect(201);
+      expect(alta.body.reporte.estado).toBe('PUBLICO');
+      expect(alta.body.reporte.publicadoEn).toBeTruthy();
+      vigente = alta.body.reporte.id;
+      retirable = (await adjuntarFoto(api.post('/reportes').set('Cookie', cookie(ciudadano)), campos).expect(201)).body.reporte.id;
+    } finally {
+      imagenAprobada = false;
+    }
+    await api.get('/reportes/' + vigente).expect(200);
+    await db.query("UPDATE reportes SET publicado_en = now() - interval '4 months' WHERE id = $1", [vigente]);
+    await api.get('/reportes/' + vigente).expect(403);
+    const listado = await api.get('/reportes').expect(200);
+    expect(listado.body.datos.map((r: Reporte) => r.id)).not.toContain(vigente);
+
+    await api.patch('/reportes/' + retirable + '/retirar').set('Cookie', cookie(ciudadano)).expect(403);
+    await api.patch('/reportes/' + retirable + '/retirar').set('Cookie', cookie(admin)).expect(200);
+    await api.get('/reportes/' + retirable).expect(403);
+    expect(await db.manager.findOneBy(Reporte, { id: retirable })).toMatchObject({ estado: 'CERRADO' });
+  });
+
   it('mantiene fuera del feed un reporte geolocalizado rechazado por moderación', async () => {
     const admin = await crearCuenta('ADMINISTRADOR');
-    const { body: alta } = await api.post('/reportes').set('Cookie', cookie(ciudadano))
-      .send({ ...datosReporte, latitud: '6.2459659', longitud: '-75.5934622' }).expect(201);
+    const { body: alta } = await adjuntarFoto(api.post('/reportes').set('Cookie', cookie(ciudadano)),
+      { ...datosReporte, latitud: '6.2459659', longitud: '-75.5934622' }).expect(201);
     const id = alta.reporte.id;
     await api.patch(`/reportes/${id}`).set('Cookie', cookie(admin))
       .send({ estadoAprobacion: 'RECHAZADO' }).expect(200);

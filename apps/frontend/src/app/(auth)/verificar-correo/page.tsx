@@ -16,6 +16,10 @@ export default function VerificarCorreoPage() {
   const [mensaje, setMensaje] = useState('');
   const [cargando, setCargando] = useState(false);
   const [pendiente, setPendiente] = useState(false);
+  const [reenviando, setReenviando] = useState(false);
+  const [mensajeReenvio, setMensajeReenvio] = useState('');
+  const [esperaHasta, setEsperaHasta] = useState(0);
+  const [segundos, setSegundos] = useState(0);
 
   useEffect(() => {
     const parametros = new URLSearchParams(window.location.search);
@@ -26,11 +30,50 @@ export default function VerificarCorreoPage() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!esperaHasta) return;
+    const actualizar = () => {
+      const restantes = Math.max(0, Math.ceil((esperaHasta - Date.now()) / 1000));
+      setSegundos(restantes);
+      if (!restantes) setEsperaHasta(0);
+    };
+    actualizar();
+    const intervalo = window.setInterval(actualizar, 250);
+    return () => window.clearInterval(intervalo);
+  }, [esperaHasta]);
+
+  const reenviar = async () => {
+    if (reenviando || cargando || esperaHasta > Date.now() || mensaje) return;
+    setError('');
+    setMensajeReenvio('');
+    const email = correo.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Ingresa un correo electrónico válido para solicitar otro código.');
+      return;
+    }
+
+    setReenviando(true);
+    try {
+      const { data } = await apiClient.post<{ mensaje: string; esperaSegundos: number }>(
+        '/usuarios/reenviar-verificacion', { correo: email },
+      );
+      setMensajeReenvio(data.mensaje);
+      setSegundos(data.esperaSegundos);
+      setEsperaHasta(Date.now() + data.esperaSegundos * 1000);
+    } catch {
+      setError('No pudimos solicitar otro código. Inténtalo nuevamente.');
+    } finally {
+      setReenviando(false);
+    }
+  };
+
   const verificar = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (cargando || reenviando || mensaje) return;
 
     setError('');
     setMensaje('');
+    setMensajeReenvio('');
 
     if (!/^\d{6}$/.test(codigo)) {
       setError('El código debe tener exactamente 6 números.');
@@ -139,7 +182,7 @@ export default function VerificarCorreoPage() {
           </div>
 
           {error && (
-            <p className="text-center text-sm text-red-600">{error}</p>
+            <p role="alert" className="text-center text-sm text-red-600">{error}</p>
           )}
 
           {mensaje && (
@@ -148,10 +191,23 @@ export default function VerificarCorreoPage() {
 
           <button
             type="submit"
-            disabled={cargando || mensaje !== ''}
+            disabled={cargando || reenviando || mensaje !== ''}
             className="w-full rounded bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             {cargando ? 'Verificando...' : 'Verificar correo'}
+          </button>
+
+          {mensajeReenvio && (
+            <p role="status" className="text-center text-sm text-gray-600">{mensajeReenvio}</p>
+          )}
+
+          <button
+            type="button"
+            disabled={reenviando || cargando || segundos > 0 || mensaje !== ''}
+            onClick={reenviar}
+            className="w-full rounded border border-indigo-200 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+          >
+            {reenviando ? 'Solicitando...' : segundos > 0 ? `Reenviar en ${segundos} s` : 'Reenviar código'}
           </button>
         </form>
       </div>

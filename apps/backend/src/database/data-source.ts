@@ -2,6 +2,7 @@
 import 'dotenv/config';
 
 import { DataSource } from 'typeorm';
+import { extname, join } from 'node:path';
 
 import { Pago } from '../pagos/pago.entity';
 import { IntentoPago } from '../pagos/intento-pago.entity';
@@ -37,7 +38,7 @@ const AppDataSource = new DataSource({
     Sede,
   ],
 
-  migrations: ['src/database/migrations/*.ts'],
+  migrations: [join(__dirname, 'migrations', '*' + extname(__filename))],
 
   synchronize: false,
 

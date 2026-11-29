@@ -2,10 +2,13 @@
 import {
   Injectable,
   BadRequestException,
+  Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
-import * as fs from 'fs';
-import * as path from 'path';
+import { v2 as cloudinary, type UploadApiResponse } from 'cloudinary';
 import { randomUUID } from 'crypto';
+
+const CARPETA_REPORTES = 'vecipets/reportes';
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 const EXTENSIONES_PERMITIDAS: Record<string, string> = {
@@ -17,20 +20,16 @@ const EXTENSIONES_PERMITIDAS: Record<string, string> = {
 
 @Injectable()
 export class AlmacenamientoService {
-  private readonly carpetaUploads = path.join(
-    process.cwd(),
-    'uploads',
-    'reportes',
-  );
+  private readonly logger = new Logger(AlmacenamientoService.name);
 
-  constructor() {
-    this.asegurarDirectorio();
-  }
-
-  private asegurarDirectorio(): void {
-    if (!fs.existsSync(this.carpetaUploads)) {
-      fs.mkdirSync(this.carpetaUploads, { recursive: true });
+  private configurarCloudinary() {
+    const cloud_name = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+    const api_key = process.env.CLOUDINARY_API_KEY?.trim();
+    const api_secret = process.env.CLOUDINARY_API_SECRET?.trim();
+    if (!cloud_name || !api_key || !api_secret) {
+      throw new ServiceUnavailableException('El almacenamiento de fotografías no está disponible.');
     }
+    cloudinary.config({ cloud_name, api_key, api_secret, secure: true });
   }
 
   validarBuffer(buffer: Buffer, mimetype: string): string {
@@ -64,7 +63,7 @@ export class AlmacenamientoService {
       buffer.toString('ascii', 0, 4) === 'RIFF' &&
       buffer.toString('ascii', 8, 12) === 'WEBP';
 
-    if (!esJpeg && !esPng && !esWebp) {
+    if (!(extension === 'jpg' ? esJpeg : extension === 'png' ? esPng : esWebp)) {
       throw new BadRequestException(
         'El archivo no corresponde a una imagen válida o está dañado.',
       );
@@ -73,19 +72,44 @@ export class AlmacenamientoService {
     return extension;
   }
 
-  async guardarImagen(
-    buffer: Buffer,
-    mimetype: string,
-  ): Promise<string> {
-    this.asegurarDirectorio();
+  async guardarImagen(buffer: Buffer, mimetype: string) {
+    this.validarBuffer(buffer, mimetype);
+    this.configurarCloudinary();
+    const publicId = CARPETA_REPORTES + '/reporte-' + randomUUID();
 
-    const extension = this.validarBuffer(buffer, mimetype);
-    const nombreArchivo = `reporte-${Date.now()}-${randomUUID()}.${extension}`;
-    const rutaAbsoluta = path.join(this.carpetaUploads, nombreArchivo);
+    try {
+      const resultado = await new Promise<UploadApiResponse>((resolve, reject) => {
+        cloudinary.uploader.upload_stream({
+          public_id: publicId,
+          asset_folder: CARPETA_REPORTES,
+          resource_type: 'image',
+          overwrite: false,
+          timeout: 20000,
+        }, (error, imagen) => {
+          if (error || !imagen) reject(error ?? new Error('Respuesta vacía de Cloudinary'));
+          else resolve(imagen);
+        }).on('error', reject).end(buffer);
+      });
 
-    await fs.promises.writeFile(rutaAbsoluta, buffer);
+      if (!resultado.secure_url?.startsWith('https://') || resultado.public_id !== publicId) {
+        throw new Error('Cloudinary devolvió una referencia inesperada');
+      }
+      return { url: resultado.secure_url, publicId };
+    } catch {
+      await this.eliminarNuevaImagen(publicId);
+      throw new ServiceUnavailableException('No se pudo guardar la fotografía. Intenta nuevamente.');
+    }
+  }
 
-    // Ruta relativa para ser servida por el backend
-    return `/uploads/reportes/${nombreArchivo}`;
+  async eliminarNuevaImagen(publicId: string): Promise<void> {
+    try {
+      this.configurarCloudinary();
+      const resultado = await cloudinary.uploader.destroy(publicId, { resource_type: 'image', invalidate: true });
+      if (resultado.result !== 'ok' && resultado.result !== 'not found') {
+        this.logger.error('Cloudinary no confirmó la eliminación de ' + publicId);
+      }
+    } catch {
+      this.logger.error('No se pudo limpiar la imagen nueva ' + publicId);
+    }
   }
 }

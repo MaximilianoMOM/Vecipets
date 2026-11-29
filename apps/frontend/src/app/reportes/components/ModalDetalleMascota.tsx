@@ -1,8 +1,10 @@
 'use client';
 
+import FotoReporte from '@/app/components/common/FotoReporte';
 import React, { useState } from 'react';
 import { X, MapPin, Calendar, Tag, ShieldCheck, Send, CheckCircle2, Zap } from 'lucide-react';
-import { MascotaReporte, obtenerUrlImagen } from './TarjetaReportes';
+import type { MascotaReporte } from './TarjetaReportes';
+import { obtenerUrlImagen } from '@/lib/reporte-imagen';
 import { useAuth } from '@/lib/auth-context';
 
 interface ModalDetalleMascotaProps {
@@ -40,7 +42,7 @@ export function ModalDetalleMascota({ mascota, onClose }: ModalDetalleMascotaPro
 
                 {/* Cabecera modal con foto y botón de cerrar */}
                 <div className="relative h-60 w-full bg-slate-900 shrink-0">
-                    <img
+                    <FotoReporte
                         src={imagenSrc}
                         alt={mascota.nombre}
                         className="w-full h-full object-cover"

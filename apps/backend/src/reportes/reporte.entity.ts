@@ -167,6 +167,9 @@ export class Reporte {
   })
   recompensa: number | null;
 
+  @Column({ name: 'publicado_en', type: 'timestamptz', nullable: true })
+  publicadoEn: Date | null;
+
   @CreateDateColumn({
     name: 'creado_en',
     type: 'timestamptz',

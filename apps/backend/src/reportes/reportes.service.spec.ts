@@ -14,8 +14,8 @@ import {
 import { Usuario } from '../usuarios/usuario.entity';
 import { ValidacionImagenesService } from '../validacion-imagenes/validacion-imagenes.service';
 import { AlmacenamientoService } from './almacenamiento.service';
-import { PagosService } from '../pagos/pagos.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
+import { PagosService } from '../pagos/pagos.service';
 
 describe('ReportesService', () => {
   let service: ReportesService;
@@ -36,6 +36,7 @@ describe('ReportesService', () => {
     find: vi.fn(),
     findOne: vi.fn(),
     update: vi.fn(),
+    query: vi.fn().mockResolvedValue([]),
     createQueryBuilder: vi.fn(),
   };
 
@@ -49,6 +50,7 @@ describe('ReportesService', () => {
 
   const mockAlmacenamientoService = {
     guardarImagen: vi.fn(),
+    eliminarNuevaImagen: vi.fn(),
     validarBuffer: vi.fn(),
   };
 
@@ -87,7 +89,18 @@ describe('ReportesService', () => {
       estadoAprobacion: EstadoAprobacionReporte.APROBADO,
       usuario: mockUsuarioCiudadano,
     };
-    mockReporteRepo.find.mockResolvedValueOnce([reporte]);
+    const consulta = {
+      leftJoin: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      addOrderBy: vi.fn().mockReturnThis(),
+      offset: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      getManyAndCount: vi.fn().mockResolvedValue([[reporte], 1]),
+    };
+    mockReporteRepo.createQueryBuilder.mockReturnValueOnce(consulta);
     mockReporteRepo.findOne.mockResolvedValue(reporte);
 
     const lista = await service.obtenerPublicos({});
@@ -135,7 +148,7 @@ describe('ReportesService', () => {
         },
         {
           provide: NotificacionesService,
-          useValue: {
+          useValue: { registrarRevisionReporte: vi.fn(),
             crearNotificacion: vi.fn(),
           },
         },
@@ -199,11 +212,11 @@ describe('ReportesService', () => {
       mockUsuarioRepo.findOne.mockResolvedValue(mockUsuarioCiudadano);
 
       mockAlmacenamientoService.guardarImagen.mockResolvedValue(
-        '/uploads/reportes/perro.jpg',
+        { url: 'https://res.cloudinary.com/vecipets/image/upload/perro.jpg', publicId: 'vecipets/reportes/perro' },
       );
     });
 
-    it('deja pendiente el reporte hasta la revisión humana aunque la imagen sea válida', async () => {
+    it('publica autom?ticamente un reporte gratuito con imagen v?lida', async () => {
       mockValidacionImagenesService.validarImagenReporte.mockResolvedValue({
         estado: 'APROBADA',
         aprobada: true,
@@ -216,18 +229,19 @@ describe('ReportesService', () => {
       const resultado = await service.crear(mockDto, 10, mockArchivo);
 
       expect(resultado.validacion.estadoAprobacion).toBe(
-        EstadoAprobacionReporte.PENDIENTE,
+        EstadoAprobacionReporte.APROBADO,
       );
 
       expect(resultado.validacion.estadoReporte).toBe(
-        EstadoReporte.PENDIENTE,
+        EstadoReporte.PUBLICO,
       );
 
       expect(mockReporteRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          estadoAprobacion: EstadoAprobacionReporte.PENDIENTE,
-          estado: EstadoReporte.PENDIENTE,
-          imagenUrl: '/uploads/reportes/perro.jpg',
+          estadoAprobacion: EstadoAprobacionReporte.APROBADO,
+          estado: EstadoReporte.PUBLICO,
+          publicadoEn: expect.any(Date),
+          imagenUrl: 'https://res.cloudinary.com/vecipets/image/upload/perro.jpg',
         }),
       );
     });
