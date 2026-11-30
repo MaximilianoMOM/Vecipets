@@ -135,6 +135,7 @@ function FormularioReportarContenido() {
     useState<number | null>(null);
 
   const [pagoAprobado, setPagoAprobado] = useState(false);
+  const [aceptaCondicionesTurbo, setAceptaCondicionesTurbo] = useState(false);
 
   const [mensajePago, setMensajePago] =
     useState<string | null>(null);
@@ -692,6 +693,11 @@ function FormularioReportarContenido() {
 
     setErrorValidacion(null);
     setMensajeExito(null);
+
+    if (formData.esTurbo && !pagoAprobado && !aceptaCondicionesTurbo) {
+      setErrorValidacion('Acepta las condiciones de Alerta Turbo antes de continuar a Wompi.');
+      return;
+    }
 
     if (!user) {
       setErrorValidacion(
@@ -1954,6 +1960,17 @@ function FormularioReportarContenido() {
             </div>
 
           </div>
+
+          {formData.esTurbo && !pagoAprobado && (
+            <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800">
+              <p><strong>Total: $15.000 COP.</strong> Wompi procesa el pago. La alerta se activa tras confirmar el pago y obtener la aprobación administrativa. Permanece destacada hasta siete días desde la activación mientras el reporte siga publicado.</p>
+              <p>Consulta las <Link href="/terminos#alerta-turbo" target="_blank" className="font-semibold text-blue-700 underline">condiciones y devoluciones de Alerta Turbo</Link> y la <Link href="/privacidad" target="_blank" className="font-semibold text-blue-700 underline">Política de Privacidad</Link>.</p>
+              <label className="flex items-start gap-2 font-semibold">
+                <input type="checkbox" required checked={aceptaCondicionesTurbo} onChange={(event) => setAceptaCondicionesTurbo(event.target.checked)} className="mt-1 accent-blue-600" />
+                <span>Acepto las condiciones de Alerta Turbo y el cobro indicado.</span>
+              </label>
+            </div>
+          )}
 
           {/* BOTÓN PRINCIPAL */}
 

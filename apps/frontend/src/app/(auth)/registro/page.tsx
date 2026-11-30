@@ -3,6 +3,7 @@
 
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import Link from 'next/link';
 import { Lock, Mail } from 'lucide-react';
 import { PasswordVisibilityButton } from '../password-visibility-button';
 import { authBackground, authCard, authLogo, authTitle, authSubtitle, authLabel, authInput, authInputIcon, authSubmit } from '../auth-styles';
@@ -33,6 +34,7 @@ const schema = yup.object({
 
   name: yup.string().required('El nombre es obligatorio'),
   lastname: yup.string().required('El apellido es obligatorio'),
+  autorizaDatos: yup.boolean().oneOf([true], 'Autoriza el tratamiento de datos para crear tu cuenta.').required(),
 
   rol: yup
     .mixed<'CIUDADANO' | 'REFUGIO' | 'VETERINARIA'>()
@@ -78,6 +80,7 @@ export default function RegistroPage() {
     shouldUnregister: true,
     defaultValues: {
       rol: 'CIUDADANO',
+      autorizaDatos: false,
     },
   });
   const rol = watch('rol');
@@ -293,6 +296,14 @@ export default function RegistroPage() {
             </p>
           )}
 
+          <div className="rounded-xl bg-blue-50 p-3 text-sm text-slate-700">
+            <label className="flex items-start gap-2">
+              <input type="checkbox" {...register('autorizaDatos')} className="mt-1 accent-blue-600" required />
+              <span>Autorizo a VeciPets a usar los datos de este formulario para crear, verificar y administrar mi cuenta.</span>
+            </label>
+            <p className="mt-2">Consulta tus derechos en la <Link href="/privacidad" target="_blank" className="font-semibold text-blue-700 underline">Política de Privacidad</Link> y revisa los <Link href="/terminos" target="_blank" className="font-semibold text-blue-700 underline">Términos y Condiciones</Link>.</p>
+            {errors.autorizaDatos && <p role="alert" className="mt-2 text-red-700">{errors.autorizaDatos.message}</p>}
+          </div>
           <button
             type="submit"
             disabled={isSubmitting || !recaptcha.ready}
