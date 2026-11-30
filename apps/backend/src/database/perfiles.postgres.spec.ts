@@ -117,7 +117,7 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
         UsuariosService, ReportesService, JornadasService, JwtAuthGuard, RolesGuard,
         { provide: DataSource, useValue: db },
         ...entidades.map((entity) => ({ provide: getRepositoryToken(entity), useValue: db.getRepository(entity) })),
-        { provide: CorreoService, useValue: {} },
+        { provide: CorreoService, useValue: { enviarDecisionSolicitud: vi.fn() } },
         {
           provide: AlmacenamientoService,
           useValue: {

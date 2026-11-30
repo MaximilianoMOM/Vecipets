@@ -155,16 +155,24 @@ export class UsuariosService {
     id: number,
     estado: 'APROBADO' | 'RECHAZADO',
   ) {
-    const resultado = await this.usuariosRepository.update(
-      {
-        id,
-        rol: In(['REFUGIO', 'VETERINARIA']),
-        estadoAprobacion: 'PENDIENTE',
+    const cuentaModerada = await this.usuariosRepository.manager.transaction(
+      async (manager) => {
+        const resultado = await manager.update(
+          Usuario,
+          {
+            id,
+            rol: In(['REFUGIO', 'VETERINARIA']),
+            estadoAprobacion: 'PENDIENTE',
+          },
+          { estadoAprobacion: estado },
+        );
+
+        return resultado.affected ? manager.findOneBy(Usuario, { id }) : null;
       },
-      { estadoAprobacion: estado },
     );
 
-    if (resultado.affected) {
+    if (cuentaModerada) {
+      void this.correoService.enviarDecisionSolicitud(cuentaModerada, estado);
       return { id, estadoAprobacion: estado };
     }
 
@@ -236,7 +244,10 @@ export class UsuariosService {
         correo,
         passwordHash,
         rol: datos.rol,
-        solicitudEstablecimiento,
+        solicitudEstablecimiento: solicitudEstablecimiento && {
+          ...solicitudEstablecimiento,
+          fechaRegistro: ahora.toISOString(),
+        },
         estadoAprobacion:
           datos.rol === 'CIUDADANO' ? 'APROBADO' : 'PENDIENTE',
         correoVerificado: false,
@@ -492,7 +503,7 @@ export class UsuariosService {
   }> {
     const normalizado = correo.trim().toLowerCase();
 
-    const estadoAprobacion =
+    const usuarioVerificado =
       await this.usuariosRepository.manager.transaction(
         async (manager) => {
           const usuario = await manager.findOne(Usuario, {
@@ -545,14 +556,19 @@ export class UsuariosService {
             intentosVerificacion: 0,
           });
 
-          return usuario.estadoAprobacion;
+          return usuario;
         },
       );
 
-    if (!estadoAprobacion) {
+    if (!usuarioVerificado) {
       throw new UnauthorizedException(
         ERROR_CODIGO_VERIFICACION,
       );
+    }
+
+    const { estadoAprobacion, rol } = usuarioVerificado;
+    if (estadoAprobacion === 'PENDIENTE' && (rol === 'REFUGIO' || rol === 'VETERINARIA')) {
+      void this.correoService.enviarSolicitudPendiente(usuarioVerificado);
     }
 
     return {

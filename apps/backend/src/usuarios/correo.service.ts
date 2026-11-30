@@ -6,6 +6,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+import type { Usuario } from './usuario.entity';
+
+const fechaRegistroBogota = new Intl.DateTimeFormat('es-CO', {
+  dateStyle: 'long',
+  timeZone: 'America/Bogota',
+});
 
 @Injectable()
 export class CorreoService {
@@ -13,8 +19,8 @@ export class CorreoService {
 
   constructor(private readonly configService: ConfigService) {}
 
-  async enviarCodigo(correo: string, codigo: string): Promise<void> {
-    const transporter = nodemailer.createTransport({
+  private crearTransporteDeVerificacion() {
+    return nodemailer.createTransport({
       host: this.configService.getOrThrow<string>('MAIL_HOST'),
       port: this.configService.getOrThrow<number>('MAIL_PORT'),
       secure: this.configService.getOrThrow<string>('MAIL_SECURE') === 'true',
@@ -26,6 +32,10 @@ export class CorreoService {
         pass: this.configService.getOrThrow<string>('MAIL_PASSWORD'),
       },
     });
+  }
+
+  async enviarCodigo(correo: string, codigo: string): Promise<void> {
+    const transporter = this.crearTransporteDeVerificacion();
 
     try {
       await transporter.sendMail({
@@ -87,6 +97,78 @@ export class CorreoService {
       throw new InternalServerErrorException(
         'No se pudo enviar el correo de recuperación.',
       );
+    }
+  }
+
+  async enviarSolicitudPendiente(usuario: Usuario): Promise<void> {
+    const destinatario = this.configService.get<string>('MAIL_ADMIN')?.trim();
+    if (!destinatario) {
+      this.logger.warn('MAIL_ADMIN no está configurado para las solicitudes pendientes.');
+      return;
+    }
+
+    const fecha = new Date(usuario.solicitudEstablecimiento?.fechaRegistro ?? '');
+    const nombre = usuario.solicitudEstablecimiento?.nombre ?? usuario.nombre;
+    const tipo = usuario.rol === 'REFUGIO' ? 'Refugio' : 'Veterinaria o clínica veterinaria';
+    await this.enviarNotificacionSolicitud(
+      destinatario,
+      'Nueva solicitud pendiente de aprobación  VeciPets.',
+      [
+        'Hola, administrador:',
+        '',
+        'Una nueva entidad ha completado su registro y verificado su correo electrónico en VeciPets.',
+        '',
+        'Datos de la solicitud:',
+        `- Nombre de la entidad: ${nombre}`,
+        `- Tipo de entidad: ${tipo}`,
+        `- Correo electrónico registrado: ${usuario.correo}`,
+        `- Fecha de registro: ${Number.isNaN(fecha.getTime()) ? 'No disponible' : fechaRegistroBogota.format(fecha)}`,
+        '- Estado: Pendiente de aprobación.',
+        '',
+        'Ingresa al panel administrativo de VeciPets para revisar la solicitud.',
+      ],
+    );
+  }
+
+  async enviarDecisionSolicitud(usuario: Usuario, estado: 'APROBADO' | 'RECHAZADO'): Promise<void> {
+    const nombre = usuario.solicitudEstablecimiento?.nombre ?? usuario.nombre;
+    const aprobado = estado === 'APROBADO';
+    await this.enviarNotificacionSolicitud(
+      usuario.correo,
+      aprobado
+        ? '¡Tu cuenta en VeciPets ha sido aprobada!'
+        : 'Estado de tu solicitud de registro en VeciPets.',
+      [
+        `Hola, ${nombre}:`,
+        '',
+        ...(aprobado
+          ? [
+              'Nos complace informarte que tu solicitud de registro ha sido aprobada por nuestro administrador.',
+              '',
+              'Tu cuenta ya se encuentra activa y puedes iniciar sesión para acceder a las funcionalidades correspondientes a tu tipo de usuario.',
+              '',
+              '¡Gracias por formar parte de nuestra comunidad y contribuir al bienestar animal!',
+            ]
+          : [
+              'Te informamos que, después de revisar tu solicitud de registro, esta no ha sido aprobada.',
+              '',
+              'Tu cuenta no ha sido activada. Si tienes alguna duda, puedes comunicarte con nuestro equipo de soporte.',
+            ]),
+      ],
+    );
+  }
+
+  private async enviarNotificacionSolicitud(to: string, subject: string, lineas: string[]): Promise<void> {
+    const text = [...lineas, '', 'Atentamente,', 'Equipo VeciPets.'].join('\n');
+    try {
+      await this.crearTransporteDeVerificacion().sendMail({
+        from: this.configService.getOrThrow<string>('MAIL_FROM'),
+        to,
+        subject,
+        text,
+      });
+    } catch (error: unknown) {
+      this.registrarErrorSmtp('solicitud de aliado', error);
     }
   }
 
