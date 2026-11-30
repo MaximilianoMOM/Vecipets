@@ -1,0 +1,9 @@
+export const authBackground = 'flex min-h-screen items-center justify-center bg-gray-50 bg-[image:radial-gradient(circle_at_top_left,rgba(251,146,60,0.23),transparent_24rem),radial-gradient(circle_at_bottom_right,rgba(59,130,246,0.22),transparent_26rem)] px-3 py-8 sm:px-4';
+export const authCard = 'w-full max-w-md rounded-[2rem] border border-gray-200 bg-white p-4 shadow-xl shadow-slate-900/10 sm:p-8';
+export const authLogo = 'mx-auto mb-3 h-auto max-h-16 w-auto max-w-[120px] object-contain';
+export const authTitle = 'text-3xl font-extrabold text-gray-900';
+export const authSubtitle = 'mt-2 text-sm text-gray-600';
+export const authLabel = 'block text-xs font-bold uppercase tracking-wide text-gray-700';
+export const authInput = 'w-full rounded-xl border border-gray-200 bg-gray-50 py-2.5 text-gray-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100';
+export const authInputIcon = 'pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500';
+export const authSubmit = 'w-full rounded-xl bg-blue-600 py-3 font-bold text-white transition-colors hover:bg-blue-700 disabled:opacity-50';

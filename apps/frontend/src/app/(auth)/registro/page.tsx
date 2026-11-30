@@ -2,6 +2,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import Image from 'next/image';
+import { Lock, Mail } from 'lucide-react';
+import { PasswordVisibilityButton } from '../password-visibility-button';
+import { authBackground, authCard, authLogo, authTitle, authSubtitle, authLabel, authInput, authInputIcon, authSubmit } from '../auth-styles';
 import { useForm } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
@@ -13,6 +17,7 @@ import axios from 'axios';
 import { enlaceSocialValido, mensajeSinRedes, redesSociales, type RedSocial } from '@/lib/solicitud-establecimiento';
 
 const plataformas = Object.keys(redesSociales) as RedSocial[];
+const fieldClassName = `mt-1.5 ${authInput} px-3`;
 
 const schema = yup.object({
   email: yup
@@ -60,6 +65,7 @@ type RegisterData = yup.InferType<typeof schema>;
 export default function RegistroPage() {
   const router = useRouter();
   const [apiError, setApiError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const recaptcha = useRecaptcha('register');
 
   const {
@@ -130,26 +136,31 @@ export default function RegistroPage() {
   };
 
   return (
-    <section className="flex min-h-screen items-center justify-center bg-gradient-to-br from-indigo-100 via-purple-50 to-pink-100 p-4">
+    <section className={authBackground}>
       {recaptcha.script}
-      <div className="w-full max-w-md rounded-xl bg-white/90 p-8 shadow-lg">
-        <h1 className="mb-2 text-center text-2xl font-bold text-gray-800">
-          Crear cuenta
-        </h1>
-
-        <p className="mb-6 text-center text-sm text-gray-600">
-          Regístrate en VeciPets
-        </p>
+      <div className={authCard}>
+        <header className="mb-6 text-center">
+          <Image
+            src="/logo-vecipets.png"
+            alt="VeciPets"
+            width={120}
+            height={80}
+            className={authLogo}
+          />
+          <h1 className={authTitle}>Crear cuenta</h1>
+          <p className={authSubtitle}>Regístrate en VeciPets</p>
+        </header>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700">
+            <label htmlFor="register-name" className={authLabel}>
               Nombre
             </label>
             <input
+              id="register-name"
               type="text"
               {...register('name')}
-              className="mt-1 w-full rounded border border-gray-300 px-3 py-2"
+              className={fieldClassName}
             />
             {errors.name && (
               <p className="mt-1 text-sm text-red-600">
@@ -159,13 +170,14 @@ export default function RegistroPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700">
+            <label htmlFor="register-lastname" className={authLabel}>
               Apellido
             </label>
             <input
+              id="register-lastname"
               type="text"
               {...register('lastname')}
-              className="mt-1 w-full rounded border border-gray-300 px-3 py-2"
+              className={fieldClassName}
             />
             {errors.lastname && (
               <p className="mt-1 text-sm text-red-600">
@@ -175,14 +187,18 @@ export default function RegistroPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700">
+            <label htmlFor="register-email" className={authLabel}>
               Correo electrónico
             </label>
-            <input
-              type="email"
-              {...register('email')}
-              className="mt-1 w-full rounded border border-gray-300 px-3 py-2"
-            />
+            <div className="relative mt-1.5">
+              <Mail aria-hidden="true" className={authInputIcon} />
+              <input
+                id="register-email"
+                type="email"
+                {...register('email')}
+                className={`${authInput} pl-10 pr-3`}
+              />
+            </div>
             {errors.email && (
               <p className="mt-1 text-sm text-red-600">
                 {errors.email.message}
@@ -191,14 +207,22 @@ export default function RegistroPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700">
+            <label htmlFor="register-password" className={authLabel}>
               Contraseña
             </label>
-            <input
-              type="password"
-              {...register('password')}
-              className="mt-1 w-full rounded border border-gray-300 px-3 py-2"
-            />
+            <div className="relative mt-1.5">
+              <Lock aria-hidden="true" className={authInputIcon} />
+              <input
+                id="register-password"
+                type={showPassword ? 'text' : 'password'}
+                {...register('password')}
+                className={`${authInput} pl-10 pr-12 [&::-ms-reveal]:hidden`}
+              />
+              <PasswordVisibilityButton
+                visible={showPassword}
+                onToggle={() => setShowPassword((visible) => !visible)}
+              />
+            </div>
             {errors.password && (
               <p className="mt-1 text-sm text-red-600">
                 {errors.password.message}
@@ -207,12 +231,13 @@ export default function RegistroPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700">
+            <label htmlFor="register-role" className={authLabel}>
               Tipo de cuenta
             </label>
             <select
+              id="register-role"
               {...register('rol')}
-              className="mt-1 w-full rounded border border-gray-300 bg-white px-3 py-2"
+              className={fieldClassName}
             >
               <option value="CIUDADANO">Ciudadano</option>
               <option value="REFUGIO">Refugio</option>
@@ -236,7 +261,7 @@ export default function RegistroPage() {
                 const id = 'establecimiento-' + campo;
                 return (
                   <div key={campo}>
-                    <label htmlFor={id} className="block text-sm font-medium text-gray-700">{etiqueta}</label>
+                    <label htmlFor={id} className={authLabel}>{etiqueta}</label>
                     <input
                       id={id}
                       type="text"
@@ -244,7 +269,7 @@ export default function RegistroPage() {
                       aria-invalid={Boolean(errorCampo)}
                       aria-describedby={errorCampo ? id + '-error' : undefined}
                       {...register(`establecimiento.${campo}`)}
-                      className="mt-1 w-full rounded border border-gray-300 px-3 py-2"
+                      className={fieldClassName}
                     />
                     {errorCampo && <p id={id + '-error'} className="mt-1 text-sm text-red-600">{errorCampo}</p>}
                   </div>
@@ -257,7 +282,7 @@ export default function RegistroPage() {
           )}
 
           {(rol === 'REFUGIO' || rol === 'VETERINARIA') && (
-            <p role="status" className="rounded bg-indigo-50 p-3 text-sm text-indigo-900">
+            <p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">
               Verifica tu correo y espera a que VeciPets apruebe tu solicitud. Una vez aprobada, podrás iniciar sesión y publicar.
             </p>
           )}
@@ -271,13 +296,13 @@ export default function RegistroPage() {
           <button
             type="submit"
             disabled={isSubmitting || !recaptcha.ready}
-            className="w-full rounded bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            className={authSubmit}
           >
             {isSubmitting ? 'Registrando...' : 'Crear cuenta'}
           </button>
           {recaptcha.error}
         </form>
-        <div className="mt-4">
+        <div className="mt-5 border-t border-gray-200 pt-4">
           <GoogleAuthButton />
           <p className="mt-2 text-center text-sm text-gray-600">
             Disponible para cuentas de ciudadano.
