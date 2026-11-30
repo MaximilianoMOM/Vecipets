@@ -18,7 +18,7 @@ interface TarjetaAliadoProps {
 }
 
 const BADGE_COLORS = {
-    REFUGIO: 'bg-purple-600 text-white',
+    REFUGIO: 'bg-blue-600 text-white',
     VETERINARIA: 'bg-emerald-500 text-white',
     CLINICA: 'bg-teal-500 text-white',
 };

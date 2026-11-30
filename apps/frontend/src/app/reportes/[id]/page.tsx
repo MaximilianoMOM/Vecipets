@@ -402,7 +402,7 @@ export default function ReporteDetallePage() {
             {coordenadas && reportePublico && (
               <Link
                 href={`/mapa#reporte-${reporte.id}`}
-                className="text-xs font-bold text-indigo-700 hover:underline"
+                className="text-xs font-bold text-blue-700 hover:underline"
               >
                 Ver en el mapa general
               </Link>

@@ -54,7 +54,7 @@ const categories = [
   {
     id: 'refugio',
     label: 'Refugios',
-    color: 'bg-violet-600',
+    color: 'bg-blue-600',
   },
 ] as const;
 
@@ -419,7 +419,7 @@ export default function MapaPage() {
                   onClick={() => setCategoria(id)}
                   className={`rounded-lg px-1 py-2 text-xs font-bold ${
                     categoria === id
-                      ? 'bg-white text-indigo-700 shadow-sm'
+                      ? 'bg-white text-blue-700 shadow-sm'
                       : 'text-slate-600 hover:bg-white/60'
                   }`}
                 >
@@ -442,7 +442,7 @@ export default function MapaPage() {
                 setFilters(all);
                 setCategoria('todos');
               }}
-              className="text-sm font-semibold text-indigo-700"
+              className="text-sm font-semibold text-blue-700"
             >
               Mostrar todas
             </button>
@@ -576,7 +576,7 @@ export default function MapaPage() {
                     key={`${item.category}-${item.id}`}
                     className={`rounded-2xl border p-3 ${
                       seleccion === item.id
-                        ? 'border-indigo-500 bg-indigo-50'
+                        ? 'border-blue-500 bg-blue-50'
                         : 'border-slate-200'
                     }`}
                   >
@@ -584,15 +584,15 @@ export default function MapaPage() {
                       type="button"
                       aria-pressed={seleccion === item.id}
                       onClick={() => setSeleccion(item.id)}
-                      className="flex w-full items-start gap-2 rounded-lg text-left focus-visible:outline-indigo-600"
+                      className="flex w-full items-start gap-2 rounded-lg text-left focus-visible:outline-blue-600"
                     >
                       <MapPin
-                        className="mt-1 h-4 w-4 shrink-0 text-indigo-600"
+                        className="mt-1 h-4 w-4 shrink-0 text-blue-600"
                         aria-hidden="true"
                       />
 
                       <span className="min-w-0">
-                        <span className="block text-xs font-bold text-indigo-700">
+                        <span className="block text-xs font-bold text-blue-700">
                           {obtenerEtiqueta(item)}
                         </span>
 
@@ -615,7 +615,7 @@ export default function MapaPage() {
                     {seleccion === item.id && enlace && (
                       <Link
                         href={enlace}
-                        className="mt-2 inline-block text-xs font-bold text-indigo-700 hover:underline"
+                        className="mt-2 inline-block text-xs font-bold text-blue-700 hover:underline"
                       >
                         {esAliado
                           ? 'Ver más'
@@ -632,7 +632,7 @@ export default function MapaPage() {
 
           <Link
             href="/reportes"
-            className="text-sm font-bold text-indigo-700 hover:underline"
+            className="text-sm font-bold text-blue-700 hover:underline"
           >
             Ir al listado de reportes
           </Link>
