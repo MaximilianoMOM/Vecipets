@@ -14,6 +14,7 @@ export type ReportePortada = {
     ciudad?: string | null;
     recompensa?: string | null;
     descripcion: string;
+    fechaEvento?: string;
     creadoEn: string;
     estado: string;
     estadoAprobacion: string;
@@ -50,7 +51,7 @@ export async function consultarAlertasDestacadas(signal: AbortSignal) {
         if (!(Date.parse(alerta.venceEn) > Date.now())) return null;
         try {
             const { data: reporte } = await apiClient.get<ReportePortada>(`/reportes/${alerta.id}`, opciones);
-            return reporte.id === alerta.id && esPublicoAprobado(reporte) && reporte.esTurbo === true
+            return reporte.id === alerta.id && reporte.tipo === 'PERDIDA' && esPublicoAprobado(reporte) && reporte.esTurbo === true
                 ? { ...reporte, venceEn: alerta.venceEn }
                 : null;
         } catch (error) {
