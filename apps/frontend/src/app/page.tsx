@@ -2,6 +2,7 @@
 
 import React from 'react';
 import HeroSection from './components/landing/HeroSection';
+import CarruselAlertasTurbo from './components/landing/CarruselAlertasTurbo';
 import AlertasRecientes from './components/landing/AlertasRecientes';
 import ComoFunciona from './components/landing/ComoFunciona';
 import MapaSeccion from './components/map/MapaSeccion';
@@ -12,6 +13,7 @@ export default function LandingPage() {
         <div className="min-h-screen bg-slate-50 text-slate-800 font-sans">
             <main>
                 <HeroSection />
+                <CarruselAlertasTurbo />
                 <AlertasRecientes />
                 <ComoFunciona />
                 <MapaSeccion />
