@@ -65,7 +65,7 @@ export default function MapaDetalleReporte(props: Props) {
       <MapView {...props} />
       {items.map((item) => (
         <CircleMarker key={item.id} center={[item.latitud, item.longitud]} radius={8} bubblingMouseEvents={false}
-          pathOptions={{ color: '#7c3aed', fillOpacity: 0.75 }}>
+          pathOptions={{ color: '#2563eb', fillOpacity: 0.75 }}>
           <Popup>Avistamiento aproximado · {item.barrioSector}</Popup>
         </CircleMarker>
       ))}

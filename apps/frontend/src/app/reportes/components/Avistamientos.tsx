@@ -186,7 +186,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
             </div>
             <ul className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-slate-700">
               {original && <li className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-red-600" />Ubicación original</li>}
-              {items.length > 0 && <li className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-violet-600" />Avistamientos aproximados</li>}
+              {items.length > 0 && <li className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-blue-600" />Avistamientos aproximados</li>}
               {canSelect && <li className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-blue-600" />Punto del formulario</li>}
             </ul>
           </>

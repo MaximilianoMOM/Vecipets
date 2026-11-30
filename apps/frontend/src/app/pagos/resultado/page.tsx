@@ -66,9 +66,9 @@ function Resumen({ resultado }: { resultado: Resultado }) {
                     </p>
                 )}
             </div>
-            {estado === 'sinSesion' && <Link className="text-indigo-700 underline" href="/login">Iniciar sesión</Link>}
+            {estado === 'sinSesion' && <Link className="text-blue-700 underline" href="/login">Iniciar sesión</Link>}
             {estado === 'conexion' && (
-                <button type="button" className="text-indigo-700 underline" onClick={() => window.location.reload()}>
+                <button type="button" className="text-blue-700 underline" onClick={() => window.location.reload()}>
                     Volver a consultar
                 </button>
             )}

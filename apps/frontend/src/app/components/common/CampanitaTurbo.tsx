@@ -55,7 +55,7 @@ export default function CampanitaTurbo() {
       {!!bandeja?.noLeidas && <span className="absolute -right-1 -top-1 rounded-full bg-red-700 px-1 text-xs text-white">{bandeja.noLeidas}</span>}
     </button>
     {abierta && <section aria-label="Notificaciones" className="absolute right-0 z-50 mt-2 w-[min(19rem,80vw)] rounded-xl border bg-white p-3 shadow-xl">
-      {!!bandeja?.noLeidas && <button type="button" onClick={() => void marcar()} className="mb-2 text-sm font-semibold text-indigo-700">Marcar todas como leídas</button>}
+      {!!bandeja?.noLeidas && <button type="button" onClick={() => void marcar()} className="mb-2 text-sm font-semibold text-blue-700">Marcar todas como leídas</button>}
       {error && <p role="status" className="text-sm">No fue posible actualizar las notificaciones.</p>}
       {bandeja?.datos.length === 0 && <p className="text-sm">Aún no tienes notificaciones.</p>}
       <ul className="max-h-96 space-y-2 overflow-auto">
@@ -71,7 +71,7 @@ export default function CampanitaTurbo() {
             {datos && <p>{datos.nombre} · {[datos.barrioSector, datos.ciudad].filter(Boolean).join(', ')}</p>}
             {aviso.estado === 'ACTIVA' && aviso.tipo === 'COMUNIDAD' && <p>Ayúdanos a encontrar a {datos?.nombre}. Consulta su reporte si tienes información.</p>}
             <time dateTime={aviso.creadaEn}>{new Date(aviso.creadaEn).toLocaleString('es-CO')}</time>
-            <div className="flex flex-wrap gap-2 text-indigo-700">
+            <div className="flex flex-wrap gap-2 text-blue-700">
               {aviso.reporteId && <Link href={`/reportes/${aviso.reporteId}`} onClick={() => { setAbierta(false); if (!aviso.leidaEn) void marcar(aviso.id); }}>Ver reporte</Link>}
               {!aviso.leidaEn && <button type="button" onClick={() => void marcar(aviso.id)}>Marcar como leída</button>}
             </div>
