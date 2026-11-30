@@ -4,7 +4,8 @@
 import { useRouter } from 'next/navigation';
 import { authBackground, authCard, authLogo, authTitle, authSubtitle, authLabel, authInput, authInputIcon, authSubmit } from '../auth-styles';
 import Image from 'next/image';
-import { Eye, Lock, Mail } from 'lucide-react';
+import { Lock, Mail } from 'lucide-react';
+import { PasswordVisibilityButton } from '../password-visibility-button';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
@@ -134,14 +135,10 @@ export default function LoginPage() {
                 {...register('password')}
                 className={`${authInput} pl-10 pr-12 [&::-ms-reveal]:hidden`}
               />
-              <button
-                type="button"
-                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                onClick={() => setShowPassword((visible) => !visible)}
-                className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-xl text-gray-600 hover:text-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
-              >
-                {showPassword ? <Eye aria-hidden="true" className="h-5 w-5" /> : <span aria-hidden="true">🙈</span>}
-              </button>
+              <PasswordVisibilityButton
+                visible={showPassword}
+                onToggle={() => setShowPassword((visible) => !visible)}
+              />
             </div>
 
             {errors.password && (

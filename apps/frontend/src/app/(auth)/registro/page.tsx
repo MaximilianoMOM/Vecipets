@@ -4,6 +4,7 @@
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { Lock, Mail } from 'lucide-react';
+import { PasswordVisibilityButton } from '../password-visibility-button';
 import { authBackground, authCard, authLogo, authTitle, authSubtitle, authLabel, authInput, authInputIcon, authSubmit } from '../auth-styles';
 import { useForm } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
@@ -64,6 +65,7 @@ type RegisterData = yup.InferType<typeof schema>;
 export default function RegistroPage() {
   const router = useRouter();
   const [apiError, setApiError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const recaptcha = useRecaptcha('register');
 
   const {
@@ -212,9 +214,13 @@ export default function RegistroPage() {
               <Lock aria-hidden="true" className={authInputIcon} />
               <input
                 id="register-password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 {...register('password')}
-                className={`${authInput} pl-10 pr-3`}
+                className={`${authInput} pl-10 pr-12 [&::-ms-reveal]:hidden`}
+              />
+              <PasswordVisibilityButton
+                visible={showPassword}
+                onToggle={() => setShowPassword((visible) => !visible)}
               />
             </div>
             {errors.password && (
