@@ -70,11 +70,24 @@ export async function reverseAddress(point: Coordinates, signal: AbortSignal) {
 
 export function locate(): Promise<Coordinates> {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return reject(new Error('El navegador no permite obtener la ubicación.'));
+    if (!window.isSecureContext) {
+      return reject(new Error('Mi ubicación requiere una página segura (HTTPS). Selecciona un punto en el mapa.'));
+    }
+    if (!navigator.geolocation) {
+      return reject(new Error('Este navegador no ofrece geolocalización. Selecciona un punto en el mapa.'));
+    }
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => resolve({ lat: coords.latitude, lng: coords.longitude }),
-      () => reject(new Error('No se pudo obtener tu ubicación. Revisa el permiso del navegador.')),
-      { timeout: 10000, enableHighAccuracy: true },
+      ({ code }) => {
+        if (code === 1) {
+          reject(new Error('El navegador bloqueó el acceso a tu ubicación. Permítelo para Vecipets y vuelve a intentar, o selecciona un punto en el mapa.'));
+        } else if (code === 3) {
+          reject(new Error('Tu dispositivo tardó demasiado en ubicarte. Intenta de nuevo o selecciona un punto en el mapa.'));
+        } else {
+          reject(new Error('Tu dispositivo no pudo determinar tu ubicación. Activa la ubicación del dispositivo e intenta de nuevo, o selecciona un punto en el mapa.'));
+        }
+      },
+      { timeout: 15000, maximumAge: 0, enableHighAccuracy: false },
     );
   });
 }
