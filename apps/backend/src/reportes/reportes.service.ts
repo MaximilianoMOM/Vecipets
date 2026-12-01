@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, type EntityManager } from 'typeorm';
+import { In, Repository, type EntityManager } from 'typeorm';
 
 import {
   Reporte,
@@ -333,12 +333,7 @@ export class ReportesService {
   }
 
   // OBTENER REPORTES PÚBLICOS
-  async obtenerParaModeracion() {
-    const reportes = await this.reporteRepository.find({
-      where: { enviadoRevision: true },
-      relations: { usuario: true },
-      order: { creadoEn: 'DESC' },
-    });
+  async obtenerParaModeracion(soloPendientes = false) {
     const solicitudes: { id: number; reporteId: number; estadoPago: EstadoPago }[] =
       await this.reporteRepository.query(`
         SELECT pago.id, pago.reporte_id AS "reporteId", pago.estado AS "estadoPago"
@@ -353,9 +348,81 @@ export class ReportesService {
       anteriores.push(solicitud);
       porReporte.set(solicitud.reporteId, anteriores);
     }
+    const reportes = await this.reporteRepository.find({
+      where: soloPendientes ? [
+        { enviadoRevision: true, estado: EstadoReporte.PENDIENTE, estadoAprobacion: EstadoAprobacionReporte.PENDIENTE },
+        ...(porReporte.size ? [{ enviadoRevision: true, estado: EstadoReporte.PUBLICO, id: In([...porReporte.keys()]) }] : []),
+      ] : { enviadoRevision: true },
+      relations: { usuario: true },
+      order: { creadoEn: 'DESC' },
+    });
     return reportes.map(reporte => ({
       ...this.serializarReporte(reporte), solicitudesTurbo: porReporte.get(reporte.id) ?? [],
     }));
+  }
+
+  async obtenerHistorialModeracion(filtros: Record<string, unknown>) {
+    const { estado, tipo, fecha, buscar, pagina } = filtros;
+    if (estado !== undefined && estado !== 'APROBADO' && estado !== 'RECHAZADO') {
+      throw new BadRequestException('El estado del historial no es válido.');
+    }
+    if (tipo !== undefined && tipo !== 'NORMAL' && tipo !== 'TURBO') {
+      throw new BadRequestException('El tipo de reporte no es válido.');
+    }
+    if (fecha !== undefined && (typeof fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha.startsWith('0000') ||
+      !Number.isFinite(Date.parse(fecha)) || new Date(fecha).toISOString().slice(0, 10) !== fecha)) {
+      throw new BadRequestException('La fecha del historial no es válida.');
+    }
+    if (buscar !== undefined && (typeof buscar !== 'string' || buscar.length > 150)) {
+      throw new BadRequestException('La búsqueda del historial no es válida.');
+    }
+    if (pagina !== undefined && (typeof pagina !== 'string' || !/^[1-9]\d{0,6}$/.test(pagina))) {
+      throw new BadRequestException('La página del historial no es válida.');
+    }
+    const numeroPagina = Number(pagina ?? 1);
+    const limite = 12;
+    const [resultado] = await this.reporteRepository.query(`
+      WITH decisiones AS (
+        SELECT 'reporte:' || r.id AS id, r.id AS "reporteId", r.nombre, r.imagen_url AS "imagenUrl", u.nombre AS usuario,
+          CASE WHEN inicial.id IS NULL THEN 'NORMAL' ELSE 'TURBO' END AS tipo,
+          r.estado_aprobacion AS estado,
+          CASE WHEN r.estado_aprobacion = 'APROBADO' THEN COALESCE(inicial.publicada_en, r.publicado_en) END AS fecha,
+          CASE WHEN r.estado_aprobacion = 'APROBADO' AND inicial.publicada_en IS NOT NULL THEN 'ACTIVACION'
+            WHEN r.estado_aprobacion = 'APROBADO' AND r.publicado_en IS NOT NULL THEN 'PUBLICACION' END AS "tipoFecha",
+          inicial.id AS "pagoId", inicial.referencia, inicial.estado AS "estadoPago",
+          inicial.monto_centavos AS "montoCentavos", inicial.moneda
+        FROM reportes r JOIN usuarios u ON u.id = r.usuario_id
+        LEFT JOIN LATERAL (
+          SELECT p.id, p.referencia, p.estado, p.monto_centavos, p.moneda, a.publicada_en
+          FROM pagos p LEFT JOIN activaciones_turbo a ON a.pago_id = p.id AND a.reporte_id = r.id
+          WHERE p.reporte_id = r.id AND p.usuario_id = r.usuario_id AND p.concepto = 'ALERTA_TURBO'
+            AND p.moderacion_turbo IS NULL AND (r.publicado_en IS NULL OR p.creado_en <= r.publicado_en)
+          ORDER BY (a.pago_id IS NOT NULL) DESC, (p.estado = 'APROBADO') DESC, p.id DESC LIMIT 1
+        ) inicial ON true
+        WHERE r.enviado_revision AND r.estado_aprobacion IN ('APROBADO', 'RECHAZADO')
+
+        UNION ALL
+
+        SELECT 'turbo:' || p.id, r.id, r.nombre, r.imagen_url, u.nombre, 'TURBO', p.moderacion_turbo,
+          a.publicada_en, CASE WHEN a.pago_id IS NOT NULL THEN 'ACTIVACION' END,
+          p.id, p.referencia, p.estado, p.monto_centavos, p.moneda
+        FROM pagos p JOIN reportes r ON r.id = p.reporte_id AND r.usuario_id = p.usuario_id
+        JOIN usuarios u ON u.id = r.usuario_id
+        LEFT JOIN activaciones_turbo a ON a.pago_id = p.id AND a.reporte_id = r.id
+        WHERE p.concepto = 'ALERTA_TURBO' AND p.moderacion_turbo IN ('APROBADO', 'RECHAZADO')
+      ), filtradas AS (
+        SELECT * FROM decisiones WHERE ($1::text IS NULL OR estado = $1) AND ($2::text IS NULL OR tipo = $2)
+          AND ($3::date IS NULL OR (fecha AT TIME ZONE 'America/Bogota')::date = $3)
+          AND ($4::text = '' OR "reporteId"::text = $4 OR strpos(lower(nombre), lower($4)) > 0
+            OR strpos(lower(usuario), lower($4)) > 0)
+      ), pagina AS (
+        SELECT * FROM filtradas ORDER BY fecha DESC NULLS LAST, "reporteId" DESC, id DESC LIMIT $5 OFFSET $6
+      )
+      SELECT (SELECT count(*)::int FROM filtradas) AS total,
+        COALESCE(jsonb_agg(pagina ORDER BY fecha DESC NULLS LAST, "reporteId" DESC, id DESC), '[]'::jsonb) AS datos
+      FROM pagina
+    `, [estado ?? null, tipo ?? null, fecha ?? null, typeof buscar === 'string' ? buscar.trim().replace(/^#(?=\d+$)/, '') : '', limite, (numeroPagina - 1) * limite]);
+    return { ...resultado, pagina: numeroPagina, totalPaginas: Math.max(1, Math.ceil(resultado.total / limite)) };
   }
 
   async retirar(id: number) {

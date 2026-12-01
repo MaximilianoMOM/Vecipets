@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { publicacionVigenteSql } from '../reportes/vigencia-publicacion';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -129,13 +130,32 @@ export class NotificacionesService {
    */
   async obtenerNotificacionesAdmin(): Promise<NotificacionAdminTurbo[]> {
     const items = Array.from(this.notificaciones.values());
-    const candidatas = items.filter(item => !item.leida && this.esPagoTurbo(item));
-    const leidas: { referencia: string }[] = candidatas.length ? await this.dataSource.query(`
-      SELECT contenido->>'notificacionAdminLeida' AS referencia FROM activaciones_turbo
-      WHERE contenido->>'notificacionAdminLeida' = ANY($1::text[])
+    const candidatas = items.filter(item => this.esPagoTurbo(item));
+    const solicitudes: { referencia: string; reporteId: number; leida: boolean; bandeja: NotificacionAdminTurbo['bandeja'] }[] = candidatas.length ? await this.dataSource.query(`
+      SELECT p.referencia, r.id AS "reporteId",
+        COALESCE(a.contenido->>'notificacionAdminLeida' = p.referencia, false) AS leida,
+        CASE
+          WHEN a.pago_id IS NOT NULL OR r.estado_aprobacion = 'RECHAZADO'
+            OR p.moderacion_turbo IN ('APROBADO', 'RECHAZADO') THEN 'GESTIONADA_TURBO'
+          WHEN r.enviado_revision AND r.tipo = 'PERDIDA' AND p.estado IN ('PENDIENTE', 'APROBADO') AND (
+            (r.estado = 'PENDIENTE' AND p.moderacion_turbo IS NULL
+              AND r.estado_aprobacion IN ('PENDIENTE', 'APROBADO'))
+            OR (r.estado = 'PUBLICO' AND r.estado_aprobacion = 'APROBADO' AND p.moderacion_turbo = 'PENDIENTE'
+              AND ${publicacionVigenteSql('r.publicado_en')})
+          ) THEN 'PENDIENTE_TURBO'
+          ELSE 'OPERATIVA'
+        END AS bandeja
+      FROM pagos p JOIN reportes r ON r.id = p.reporte_id AND r.usuario_id = p.usuario_id
+      LEFT JOIN activaciones_turbo a ON a.pago_id = p.id AND a.reporte_id = r.id
+      WHERE p.concepto = 'ALERTA_TURBO' AND p.referencia = ANY($1::text[])
     `, [candidatas.map(item => item.referencia)]) : [];
-    const referenciasLeidas = new Set(leidas.map(item => item.referencia));
-    return items.map(item => this.esPagoTurbo(item) && referenciasLeidas.has(item.referencia) ? { ...item, leida: true } : item)
+    const porReferencia = new Map(solicitudes.map(solicitud => [solicitud.referencia, solicitud]));
+    return items.map(item => {
+      const solicitud = this.esPagoTurbo(item) ? porReferencia.get(item.referencia) : undefined;
+      return solicitud && solicitud.reporteId === item.reporteId
+        ? { ...item, leida: item.leida || solicitud.leida, bandeja: solicitud.bandeja }
+        : { ...item, bandeja: 'OPERATIVA' as const };
+    })
       .sort((a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime());
   }
 
