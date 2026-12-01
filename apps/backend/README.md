@@ -59,6 +59,13 @@ NestJS atiende el callback de Google y `POST /api/v1/pagos/wompi/webhook` direct
 
 Si está ejecutándose `scripts/dev-port-4000.cjs`, detén ese relay antes de arrancar NestJS en 4000. Reinicia ambos servicios al cambiar sus archivos de entorno.
 
+## Notificaciones de aprobación de cuentas
+
+Para recibir avisos de nuevas solicitudes verificadas, configura `MAIL_ADMIN`
+en el entorno del backend con el buzón del equipo administrador. Los avisos y
+las decisiones de aprobación o rechazo utilizan la configuración `MAIL_*` del
+correo de verificación. Reinicia el backend después de cambiarla.
+
 ## Run tests
 
 ```bash

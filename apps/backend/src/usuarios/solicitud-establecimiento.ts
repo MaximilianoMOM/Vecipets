@@ -9,6 +9,7 @@ export type RedSocial = keyof typeof redesSociales;
 export type SolicitudEstablecimiento = {
   nombre: string;
   direccion: string;
+  fechaRegistro?: string;
 } & Partial<Record<RedSocial, string>>;
 
 export const mensajeSinRedes = 'Debes registrar al menos una red social de tu establecimiento';
