@@ -37,7 +37,7 @@ export default function AliadoPage() {
         <article className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6">
           <p className="capitalize text-sm text-slate-600">{aliado.tipo}</p>
           <h1 className="text-2xl font-bold">{aliado.nombre}</h1>
-          <p>{aliado.direccion}, {aliado.municipio}</p>
+          <p>{[aliado.direccion, aliado.municipio].filter(Boolean).join(', ')}</p>
           <dl className="space-y-2 whitespace-pre-line">
             {([['Contacto', aliado.contacto], ['Horarios', aliado.horarios], ['Servicios', aliado.servicios]] as const)
               .filter(([, value]) => value).map(([label, value]) => (

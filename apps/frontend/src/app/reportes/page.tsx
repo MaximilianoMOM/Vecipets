@@ -23,7 +23,7 @@ export default function ReportesPage() {
 
     const router = useRouter();
 
-    const cargarReportes = useCallback(async (silencioso = false) => {
+    const cargarReportes = useCallback(async (signal: AbortSignal, silencioso = false) => {
         if (!silencioso) { setCargando(true); setError(null); }
 
         try {
@@ -45,37 +45,43 @@ export default function ReportesPage() {
             }
 
             if (filtroMunicipio && filtroMunicipio !== 'todos') {
-                params.barrioSector = filtroMunicipio;
+                params.ciudad = filtroMunicipio;
             }
 
             const [respuesta, turbo] = await Promise.all([
-                apiClient.get('/reportes', { params }),
+                apiClient.get('/reportes', { params, signal }),
                 apiClient.get<{ id: number; venceEn: string }[]>('/reportes/turbo-destacadas', { timeout: 10000 })
                     .catch(() => null),
             ]);
+            if (signal.aborted) return;
             setAlertasTurbo(turbo?.data.filter(alerta => Date.parse(alerta.venceEn) > Date.now()) ?? []);
             const datos = respuesta.data?.datos ?? [];
 
             setReportes(datos);
         } catch (err: any) {
-            if (silencioso) return;
+            if (silencioso || signal.aborted) return;
             console.error('Error cargando reportes:', err);
             setError(
                 err.response?.data?.message ||
                 'No fue posible cargar los reportes en este momento.'
             );
         } finally {
-            if (!silencioso) setCargando(false);
+            if (!silencioso && !signal.aborted) setCargando(false);
         }
     }, [busqueda, filtroEspecie, filtroEstado, filtroMunicipio, router]);
 
     useEffect(() => {
+        const controller = new AbortController();
         const timer = setTimeout(() => {
-            void cargarReportes();
+            void cargarReportes(controller.signal);
         }, 300);
 
-        const actualizacion = window.setInterval(() => void cargarReportes(true), 15000);
-        return () => { clearTimeout(timer); window.clearInterval(actualizacion); };
+        const actualizacion = window.setInterval(() => void cargarReportes(controller.signal, true), 15000);
+        return () => {
+            controller.abort();
+            clearTimeout(timer);
+            window.clearInterval(actualizacion);
+        };
     }, [cargarReportes]);
 
     useEffect(() => {

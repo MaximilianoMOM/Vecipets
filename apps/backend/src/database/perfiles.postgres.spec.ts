@@ -33,6 +33,7 @@ import { Usuario } from '../usuarios/usuario.entity';
 import { UsuariosController } from '../usuarios/usuarios.controller';
 import { UsuariosService } from '../usuarios/usuarios.service';
 import { ValidacionImagenesService } from '../validacion-imagenes/validacion-imagenes.service';
+import { AgregarCoordenadasSedes1795800000000 } from './migrations/AgregarCoordenadasSedes1795800000000';
 import { CrearSedesAliadas1795708900000 } from './migrations/CrearSedesAliadas1795708900000';
 import { SepararBorradoresDeModeracion1795708800000 } from './migrations/SepararBorradoresDeModeracion1795708800000';
 
@@ -105,6 +106,7 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
       await migracion.query('ALTER TABLE reportes DROP COLUMN enviado_revision');
       await new SepararBorradoresDeModeracion1795708800000().up(migracion);
       await new CrearSedesAliadas1795708900000().up(migracion);
+      await new AgregarCoordenadasSedes1795800000000().up(migracion);
       await new CrearActivacionesTurbo1795710000000().up(migracion);
     } finally {
       await migracion.release();
@@ -305,6 +307,97 @@ describe.skipIf(!testUrl)('Perfiles y moderación con HTTP y PostgreSQL', () => 
     expect(feed.datos.map((reporte: Reporte) => reporte.id)).not.toContain(id);
     const { body: propios } = await api.get('/reportes/mis-reportes').set('Cookie', cookie(ciudadano)).expect(200);
     expect(propios).toContainEqual(expect.objectContaining({ id, estado: 'RECHAZADO' }));
+  });
+
+  it('filtra reportes públicos por ciudad normalizada y combina los demás filtros', async () => {
+    const establecidos = [
+      { nombre: 'INC02 Luna M1', ciudad: '  MEDELLIN  ' },
+      { nombre: 'INC02 Luna M2', ciudad: 'Medelli\u0301n', especie: 'Gato' },
+      { nombre: 'INC02 Simón', ciudad: ' ITAGÜÍ ', tipo: TipoReporte.HALLAZGO },
+      { nombre: 'INC02 Lía', ciudad: 'La   Estrella' },
+    ];
+    for (const datos of [
+      ...establecidos,
+      { nombre: 'INC02 Luna barrio', ciudad: 'Bello', barrioSector: 'Medellín' },
+      { nombre: 'INC02 Luna pendiente', ciudad: 'Medellín', estadoAprobacion: EstadoAprobacionReporte.PENDIENTE },
+      { nombre: 'INC02 Luna privado', ciudad: 'Medellín', estado: EstadoReporte.RESUELTO },
+      { nombre: 'INC02 Luna vencido', ciudad: 'Medellín', publicadoEn: new Date('2000-01-01') },
+    ]) {
+      await db.manager.save(Reporte, {
+        ...datosReporte, usuario: ciudadano, estado: EstadoReporte.PUBLICO,
+        estadoAprobacion: EstadoAprobacionReporte.APROBADO, publicadoEn: new Date(), ...datos,
+      });
+    }
+    async function buscar(filtros: Record<string, string> = {}) {
+      const { body } = await api.get('/reportes').query({ busqueda: 'INC02', ...filtros }).expect(200);
+      return (body.datos as Reporte[]).map(({ nombre }) => nombre).sort();
+    }
+    expect(await buscar({ ciudad: 'Medellín' })).toEqual(['INC02 Luna M1', 'INC02 Luna M2']);
+    expect(await buscar({ ciudad: ' itagui ' })).toEqual(['INC02 Simón']);
+    expect(await buscar({ ciudad: 'la estrella' })).toEqual(['INC02 Lía']);
+    expect(await buscar({ ciudad: 'Bello' })).toEqual(['INC02 Luna barrio']);
+    expect(await buscar({ ciudad: 'Medellín', especie: 'Gato', tipo: 'PERDIDA', busqueda: 'INC02 Luna' })).toEqual(['INC02 Luna M2']);
+    expect(await buscar({ ciudad: 'Medellín', especie: 'Gato', tipo: 'HALLAZGO' })).toEqual([]);
+    expect(await buscar()).toEqual([...establecidos.map(({ nombre }) => nombre), 'INC02 Luna barrio'].sort());
+  });
+
+  it('muestra en el mapa las sedes autorizadas con coordenadas y conserva la ficha de aliados previos', async () => {
+    const [vet, refugio, pendiente, sinVerificar] = await Promise.all([
+      crearCuenta('VETERINARIA'), crearCuenta('REFUGIO'),
+      crearCuenta('VETERINARIA', 'PENDIENTE'), crearCuenta('VETERINARIA'),
+    ]);
+    await db.manager.update(Usuario, sinVerificar.id, { correoVerificado: false });
+    const posicion = { latitud: 6.25, longitud: -75.57 };
+    const datosVet = { ...datosSede, nombre: 'Veterinaria Huellitas de prueba' };
+    const { body: vetSede } = await api.post('/sedes').set('Cookie', cookie(vet)).send(datosVet).expect(201);
+    const vetId = `sede-${vetSede.id}`;
+    await api.get(`/mapa/aliados/${vetId}`).expect(404);
+    await api.patch(`/sedes/${vetSede.id}`).set('Cookie', cookie(vet))
+      .send({ ...datosVet, latitud: posicion.latitud }).expect(400);
+    await api.patch(`/sedes/${vetSede.id}`).set('Cookie', cookie(vet))
+      .send({ ...datosVet, ...posicion, longitud: -181 }).expect(400);
+    await api.patch(`/sedes/${vetSede.id}`).set('Cookie', cookie(vet))
+      .send({ ...datosVet, ...posicion }).expect(200);
+    const { body: clinica } = await api.post('/sedes').set('Cookie', cookie(vet))
+      .send({ ...datosSede, ...posicion, tipo: 'CLINICA', nombre: 'Clínica de prueba' }).expect(201);
+    const { body: sedeRefugio } = await api.post('/sedes').set('Cookie', cookie(refugio))
+      .send({ ...datosSede, ...posicion, tipo: 'REFUGIO', nombre: 'Refugio de prueba' }).expect(201);
+    const noPublicadas = await Promise.all([pendiente, sinVerificar].map((organizador) =>
+      db.manager.save(Sede, { ...datosSede, tipo: 'VETERINARIA', ...posicion, organizadorId: organizador.id })));
+    const duplicado = await db.manager.save(AliadoMapa, {
+      ...posicion, tipo: 'veterinaria', nombre: datosVet.nombre, direccion: datosVet.direccion, municipio: 'Medellín', publicado: true,
+    });
+    const previo = await db.manager.save(AliadoMapa, {
+      ...posicion, tipo: 'refugio', nombre: 'Aliado legado', direccion: datosVet.direccion, municipio: 'Medellín', publicado: true,
+    });
+
+    const { body: mapa } = await api.get('/mapa/aliados').expect(200);
+    expect(mapa).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: vetId, ...posicion, tipo: 'veterinaria' }),
+      expect.objectContaining({ id: `sede-${clinica.id}`, tipo: 'veterinaria' }),
+      expect.objectContaining({ id: `sede-${sedeRefugio.id}`, tipo: 'refugio' }),
+      expect.objectContaining({ id: previo.id }),
+    ]));
+    expect(mapa.filter((item: AliadoMapa) => item.nombre === datosVet.nombre)).toHaveLength(1);
+    expect(await db.manager.countBy(AliadoMapa, { id: duplicado.id })).toBe(1);
+    await api.get(`/mapa/aliados/${previo.id}`).expect(200);
+    for (const sede of noPublicadas) {
+      expect(mapa.map((item: { id: string | number }) => item.id)).not.toContain(`sede-${sede.id}`);
+      await api.get(`/mapa/aliados/sede-${sede.id}`).expect(404);
+    }
+    const { body: ficha } = await api.get(`/mapa/aliados/${vetId}`).expect(200);
+    expect(ficha).toMatchObject({
+      nombre: datosVet.nombre, direccion: datosVet.direccion, contacto: datosVet.telefono,
+      horarios: datosVet.horario, servicios: datosVet.servicios.join(', '), jornadas: [],
+    });
+    const { body: conservada } = await api.patch(`/sedes/${vetSede.id}`).set('Cookie', cookie(vet))
+      .send({ ...datosVet, horario: 'Sábados' }).expect(200);
+    expect(conservada).toMatchObject(posicion);
+    await api.patch(`/sedes/${vetSede.id}`).set('Cookie', cookie(vet))
+      .send({ ...datosVet, direccion: 'Otra dirección, Medellín' }).expect(200);
+    await api.get(`/mapa/aliados/${vetId}`).expect(404);
+    await db.manager.update(Usuario, vet.id, { estadoAprobacion: 'RECHAZADO' });
+    await api.get(`/mapa/aliados/sede-${clinica.id}`).expect(404);
   });
 
   it('limita aprobación, sedes y suspensión al rol y titular correctos', async () => {

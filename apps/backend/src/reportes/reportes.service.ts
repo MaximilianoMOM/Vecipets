@@ -427,6 +427,15 @@ export class ReportesService {
     if (filtros.tipo) consulta.andWhere('reporte.tipo = :tipo', { tipo: filtros.tipo });
     if (filtros.especie) consulta.andWhere('lower(reporte.especie) = lower(:especie)', { especie: filtros.especie });
     if (filtros.barrioSector) consulta.andWhere('strpos(lower(reporte.barrio_sector), lower(:barrio)) > 0', { barrio: filtros.barrioSector });
+    const ciudad = filtros.ciudad?.trim();
+    if (ciudad) {
+      const normalizarCiudad = (valor: string) =>
+        `lower(translate(normalize(btrim(regexp_replace(${valor}, '[[:space:]]+', ' ', 'g'))), 'ÁÉÍÓÚÜáéíóúü', 'AEIOUUaeiouu'))`;
+      consulta.andWhere(
+        `${normalizarCiudad('reporte.ciudad')} = ${normalizarCiudad('CAST(:ciudad AS text)')}`,
+        { ciudad },
+      );
+    }
     const busqueda = filtros.busqueda?.trim();
     if (busqueda) {
       consulta.andWhere(`(
