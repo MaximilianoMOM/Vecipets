@@ -36,7 +36,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
   activo: boolean;
   autorReporteId?: number;
 }) {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionError, refreshUser } = useAuth();
   const rolPuedeEnviar = user?.rol === 'CIUDADANO' || user?.rol === 'REFUGIO' || user?.rol === 'VETERINARIA';
   const puedeEnviar = rolPuedeEnviar && user.estadoAprobacion === 'APROBADO' && user.correoVerificado;
   const esTutor = user?.rol === 'CIUDADANO' && user.id === autorReporteId;
@@ -252,7 +252,15 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
               <h2 className="text-xl font-bold text-slate-900">¿Viste esta mascota?</h2>
               <p className="text-sm text-slate-600">Ayúdanos a encontrarla. Cuéntanos dónde y cuándo la viste.</p>
             </div>
-            {loading ? <p role="status" className="text-sm">Comprobando tu sesión…</p>
+            {sessionError === 'unavailable' && (
+              <div className="space-y-2">
+                <p role="status" className="text-sm">No pudimos comprobar tu sesión. Intenta de nuevo.</p>
+                <button type="button" className={button} onClick={() => void refreshUser()}>Reintentar</button>
+              </div>
+            )}
+            {loading && !user ? <p role="status" className="text-sm">Comprobando tu sesión…</p>
+              : sessionError === 'denied' ? <p role="status" className="text-sm">Tu cuenta no tiene acceso en este momento.</p>
+              : !user && sessionError === 'unavailable' ? null
               : !user ? <Link href="/login" className="font-semibold text-emerald-800 underline">Inicia sesión para enviar un avistamiento</Link>
               : !rolPuedeEnviar ? <p className="text-sm">Los ciudadanos, refugios y veterinarias pueden registrar avistamientos.</p>
               : !puedeEnviar ? <p className="text-sm">Tu cuenta debe estar aprobada y tu correo verificado para enviar un avistamiento.</p> : (
