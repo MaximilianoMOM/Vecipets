@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 
 import {
@@ -63,12 +63,55 @@ const COORDENADAS_DEFECTO: Coordenadas = {
   lng: -75.5812,
 };
 
+type AvisoReporte = { titulo: string; mensaje: string };
+
+const analizandoImagen: AvisoReporte = {
+  titulo: 'Analizando imagen.',
+  mensaje: 'Estamos analizando tu imagen mediante inteligencia artificial y procesando tu reporte. Por favor, espera un momento.',
+};
+
+const procesandoReporte: AvisoReporte = {
+  titulo: 'Procesando reporte.',
+  mensaje: 'Estamos procesando tu reporte. En unos momentos conocerás el estado de tu publicación.',
+};
+
+function avisoPublicacion(respuesta: {
+  mensaje?: string;
+  estado?: string;
+  validacion?: { estadoReporte?: string; detalles?: string };
+} = {}): AvisoReporte {
+  const estado = respuesta.validacion?.estadoReporte ?? respuesta.estado;
+  if (estado === 'PUBLICO') {
+    return {
+      titulo: '¡Reporte publicado exitosamente!',
+      mensaje: 'Tu reporte ya está disponible para la comunidad de VeciPets.',
+    };
+  }
+
+  if (estado === 'PENDIENTE') {
+    const motivo = respuesta.validacion?.detalles;
+    const imagenSinConfirmar = motivo?.startsWith('Roboflow detectó un posible animal, pero no con suficiente confianza.') ||
+      motivo?.startsWith('Roboflow no identificó una mascota con suficiente confianza.');
+
+    return {
+      titulo: 'Reporte pendiente de aprobación.',
+      mensaje: imagenSinConfirmar
+        ? 'No hemos podido confirmar automáticamente que la imagen corresponda a una mascota. Tu reporte será revisado por un administrador antes de ser publicado. Gracias por tu paciencia.'
+        : motivo || respuesta.mensaje || 'Tu reporte será revisado por un administrador antes de ser publicado.',
+    };
+  }
+
+  return {
+    titulo: 'Reporte enviado.',
+    mensaje: respuesta.mensaje || 'Consulta el estado de tu reporte en Mis reportes.',
+  };
+}
+
 // ======================================================
 // FORMULARIO PRINCIPAL
 // ======================================================
 
 function FormularioReportarContenido() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
 
@@ -123,9 +166,35 @@ function FormularioReportarContenido() {
     useState<string | null>(null);
 
   const [mensajeExito, setMensajeExito] =
-    useState<string | null>(null);
+    useState<AvisoReporte | null>(null);
 
-  const [enviando, setEnviando] = useState(false);
+  const [avisoCarga, setAvisoCarga] = useState<AvisoReporte | null>(null);
+  const [avisoErrorEnvio, setAvisoErrorEnvio] = useState<AvisoReporte | null>(null);
+  const enviando = avisoCarga !== null;
+  const envioBloqueado = useRef(false);
+  const dialogoReporte = useRef<HTMLDialogElement>(null);
+  const tituloDialogo = useRef<HTMLHeadingElement>(null);
+  const cerrarDialogo = useRef<HTMLButtonElement>(null);
+  const botonPublicar = useRef<HTMLButtonElement>(null);
+  const tituloFormulario = useRef<HTMLHeadingElement>(null);
+  const avisoReporte = avisoCarga ?? avisoErrorEnvio ?? mensajeExito;
+
+  useEffect(() => {
+    const dialogo = dialogoReporte.current;
+    if (!dialogo) return;
+
+    if (!avisoReporte) {
+      if (dialogo.open) dialogo.close();
+      return;
+    }
+
+    const impedirCierre = (event: Event) => event.preventDefault();
+    dialogo.setAttribute('closedby', enviando ? 'none' : 'closerequest');
+    if (enviando) dialogo.addEventListener('cancel', impedirCierre);
+    if (!dialogo.open) dialogo.showModal();
+    (enviando ? tituloDialogo.current : cerrarDialogo.current)?.focus({ preventScroll: true });
+    return () => dialogo.removeEventListener('cancel', impedirCierre);
+  }, [avisoReporte, enviando]);
 
   // ======================================================
   // ESTADOS DE WOMPI Y BORRADORES
@@ -683,7 +752,7 @@ function FormularioReportarContenido() {
     e.preventDefault();
 
     if (
-      enviando ||
+      envioBloqueado.current ||
       verificandoPago ||
       buscandoUbicacion ||
       mensajeExito
@@ -693,6 +762,7 @@ function FormularioReportarContenido() {
 
     setErrorValidacion(null);
     setMensajeExito(null);
+    setAvisoErrorEnvio(null);
 
     if (formData.esTurbo && !pagoAprobado && !aceptaCondicionesTurbo) {
       setErrorValidacion('Acepta las condiciones de Alerta Turbo antes de continuar a Wompi.');
@@ -745,14 +815,18 @@ function FormularioReportarContenido() {
       return;
     }
 
-    setEnviando(true);
+    const preparandoPago = formData.esTurbo && !pagoAprobado;
+    const enviaImagenNueva = archivoSeleccionado && (preparandoPago || !borradorId);
+    envioBloqueado.current = true;
+    setAvisoCarga(enviaImagenNueva ? analizandoImagen : procesandoReporte);
+    let publicacionConfirmada = false;
 
     try {
       // ==================================================
       // CASO 1: ALERTA TURBO PENDIENTE DE PAGO
       // ==================================================
 
-      if (formData.esTurbo && !pagoAprobado) {
+      if (preparandoPago) {
         const data = new FormData();
 
         if (archivoSeleccionado) {
@@ -884,6 +958,7 @@ function FormularioReportarContenido() {
           checkoutUrlRecibida &&
           typeof checkoutUrlRecibida === 'string'
         ) {
+          setAvisoCarga(procesandoReporte);
           await abrirCheckoutWompi(
             checkoutUrlRecibida,
             '/reportar'
@@ -953,14 +1028,8 @@ function FormularioReportarContenido() {
           'vecipets_borrador_id'
         );
 
-        setMensajeExito(
-          resPublicacion.data?.mensaje ||
-            '¡Reporte recibido con éxito! Ha quedado pendiente de aprobación por el administrador.'
-        );
-
-        setTimeout(() => {
-          router.push('/mis-reportes');
-        }, 2200);
+        publicacionConfirmada = true;
+        setMensajeExito(avisoPublicacion(resPublicacion.data));
       } else {
         // ================================================
         // CASO 3: PUBLICACIÓN ESTÁNDAR GRATUITA
@@ -1072,14 +1141,8 @@ function FormularioReportarContenido() {
           'vecipets_borrador_id'
         );
 
-        setMensajeExito(
-          res.data?.mensaje ||
-            '¡Reporte recibido con éxito! Queda pendiente de aprobación por el administrador.'
-        );
-
-        setTimeout(() => {
-          router.push('/mis-reportes');
-        }, 2200);
+        publicacionConfirmada = true;
+        setMensajeExito(avisoPublicacion(res.data));
       }
     } catch (err: any) {
       console.error(
@@ -1114,15 +1177,21 @@ function FormularioReportarContenido() {
       const backendMessage =
         err.response?.data?.message;
 
-      setErrorValidacion(
-        Array.isArray(backendMessage)
-          ? backendMessage.join(', ')
-          : backendMessage ||
-              err.message ||
-              'No fue posible procesar la solicitud.'
-      );
+      const mensaje = Array.isArray(backendMessage)
+        ? backendMessage.join(', ')
+        : backendMessage ||
+          (preparandoPago && !err.isAxiosError ? err.message : null) ||
+          'No fue posible procesar tu reporte. Inténtalo de nuevo.';
+
+      setAvisoErrorEnvio({
+        titulo: typeof backendMessage === 'string' && backendMessage.startsWith('Fotografía rechazada por seguridad:')
+          ? 'Imagen rechazada.'
+          : 'No se pudo procesar el reporte.',
+        mensaje,
+      });
     } finally {
-      setEnviando(false);
+      if (!publicacionConfirmada) envioBloqueado.current = false;
+      setAvisoCarga(null);
     }
   };
 
@@ -1149,7 +1218,7 @@ function FormularioReportarContenido() {
               Servicio Comunitario 🐾
             </span>
 
-            <h1 className="text-2xl font-black text-slate-900 mt-1">
+            <h1 ref={tituloFormulario} tabIndex={-1} className="text-2xl font-black text-slate-900 mt-1">
               {borradorId
                 ? 'Completar y Publicar Reporte'
                 : 'Reportar Mascota'}
@@ -1211,18 +1280,55 @@ function FormularioReportarContenido() {
           </div>
         )}
 
-        {/* MENSAJE DE ÉXITO */}
+        <dialog
+          ref={dialogoReporte}
+          aria-labelledby="titulo-aviso-reporte"
+          aria-describedby="mensaje-aviso-reporte"
+          onClose={() => {
+            setAvisoErrorEnvio(null);
+            const destino = mensajeExito ? tituloFormulario.current : botonPublicar.current;
+            destino?.focus();
+          }}
+          className="fixed inset-0 !m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 text-slate-900 shadow-xl backdrop:bg-slate-900/50 sm:p-6"
+        >
+          {avisoReporte && (
+            <>
+              <div className="flex items-start gap-3" aria-live="polite" aria-atomic="true">
+                {enviando ? (
+                  <Loader2 aria-hidden="true" className="mt-0.5 h-6 w-6 shrink-0 animate-spin text-emerald-600 motion-reduce:animate-none" />
+                ) : avisoErrorEnvio ? (
+                  <AlertCircle aria-hidden="true" className="mt-0.5 h-6 w-6 shrink-0 text-rose-600" />
+                ) : (
+                  <CheckCircle2 aria-hidden="true" className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
+                )}
+                <div className="min-w-0 break-words">
+                  <h2 ref={tituloDialogo} id="titulo-aviso-reporte" tabIndex={-1} className="text-lg font-extrabold">
+                    {avisoReporte.titulo}
+                  </h2>
+                  <p id="mensaje-aviso-reporte" className="mt-2 text-sm text-slate-600">{avisoReporte.mensaje}</p>
+                </div>
+              </div>
 
-        {mensajeExito && (
-          <div
-            role="status"
-            className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start gap-3 text-emerald-800 text-xs font-bold"
-          >
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-
-            <span>{mensajeExito}</span>
-          </div>
-        )}
+              {!enviando && (
+                <div className="mt-5 flex flex-wrap justify-end gap-2">
+                  <button
+                    ref={cerrarDialogo}
+                    type="button"
+                    onClick={() => dialogoReporte.current?.close()}
+                    className="min-h-11 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    Cerrar
+                  </button>
+                  {mensajeExito && (
+                    <Link href="/mis-reportes" className="inline-flex min-h-11 items-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700">
+                      Ir a Mis reportes
+                    </Link>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </dialog>
 
         {/* FORMULARIO */}
 
@@ -1976,6 +2082,7 @@ function FormularioReportarContenido() {
 
           <button
             type="submit"
+            ref={botonPublicar}
             disabled={
               enviando ||
               verificandoPago ||
@@ -1994,7 +2101,7 @@ function FormularioReportarContenido() {
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
 
-                Procesando información...
+                {avisoCarga?.titulo}
               </>
 
             ) : verificandoPago ? (
