@@ -203,7 +203,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
     }
   }
 
-  const canSelect = activo && user?.rol === 'CIUDADANO';
+  const canSelect = activo && user?.rol === 'CIUDADANO' && !esTutor;
   const showMap = original || items.length > 0 || canSelect;
 
   return (
@@ -244,8 +244,8 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
         )}
       </section>
       {activo && (
-        <div className="grid items-start gap-6 lg:grid-cols-2">
-          <section className="min-w-0 space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className={esTutor ? 'grid items-start gap-6' : 'grid items-start gap-6 lg:grid-cols-2'}>
+          {!esTutor && <section className="min-w-0 space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div>
               <h2 className="text-xl font-bold text-slate-900">¿Viste esta mascota?</h2>
               <p className="text-sm text-slate-600">Ayúdanos a encontrarla. Cuéntanos dónde y cuándo la viste.</p>
@@ -287,7 +287,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
                 <p role="status" className="text-sm">{message}</p>
               </form>
             )}
-          </section>
+          </section>}
           <section className="min-w-0 space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <h2 className="text-xl font-bold text-slate-900">Avistamientos de la comunidad</h2>
             {listStatus && <p role="status" className="text-sm">{listStatus}</p>}
