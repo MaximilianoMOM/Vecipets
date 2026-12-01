@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Mail, Heart } from 'lucide-react';
+import { Heart } from 'lucide-react';
 import BotonReportarProtegido from '@/app/reportes/components/BotonReportarProtegido';
 
 export default function Footer() {
@@ -57,25 +57,17 @@ export default function Footer() {
                     </ul>
                 </div>
 
-                {/* Columna 4: Boletín Informativo */}
                 <div className="space-y-4">
-                    <h4 className="text-white font-bold text-sm tracking-wider uppercase">Boletín Informativo</h4>
-                    <p className="text-xs text-slate-400 leading-relaxed">
-                        Recibe en tu correo las alertas urgentes de mascotas perdidas en tu zona.
+                    <h4 className="text-white font-bold text-sm tracking-wider uppercase">¿Viste una mascota perdida?</h4>
+                    <p className="text-sm text-slate-400 leading-relaxed">
+                        Busca su reporte y comparte dónde y cuándo la viste. Tu pista puede ayudar a encontrarla.
                     </p>
-                    <div className="space-y-2">
-                        <input
-                            type="email"
-                            placeholder="tu-correo@ejemplo.com"
-                            className="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
-                        />
-                        <button
-                            onClick={() => alert("¡Te has suscripto exitosamente al boletín de alertas!")}
-                            className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow transition"
-                        >
-                            Suscribirme a Alertas
-                        </button>
-                    </div>
+                    <Link
+                        href="/reportes"
+                        className="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-600 px-4 py-2.5 text-center text-sm font-bold text-white shadow transition hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+                    >
+                        Ver reportes de mascotas
+                    </Link>
                 </div>
 
             </div>
