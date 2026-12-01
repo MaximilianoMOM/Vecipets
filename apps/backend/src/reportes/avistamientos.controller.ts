@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Get, Header, Inject,
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Inject,
   NotFoundException, Param, ParseIntPipe, Patch, Post, StreamableFile, UploadedFile,
   UseGuards, UseInterceptors,
 } from '@nestjs/common';
@@ -85,6 +85,9 @@ export class AvistamientosController {
         where: { id: reporteId, ...reportePublico, publicadoEn: publicacionVigente() }, lock: { mode: 'pessimistic_write' },
       });
       if (!reporte) throw new NotFoundException('El reporte no acepta avistamientos.');
+      if (await manager.existsBy(Reporte, { id: reporteId, usuario: { id: usuario.id } })) {
+        throw new ForbiddenException('No puedes registrar un avistamiento en tu propio reporte.');
+      }
       const repo = manager.getRepository(Avistamiento);
       const usuarioFiltro = { usuario: { id: usuario.id } };
       const repetido = await repo.existsBy({
