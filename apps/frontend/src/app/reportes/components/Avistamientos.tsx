@@ -21,20 +21,24 @@ type Sighting = {
   latitud: number;
   longitud: number;
   tieneImagen: boolean;
+  direccion?: string;
 };
 
 const field = 'w-full rounded-xl border border-slate-300 p-2 text-sm';
 const button = 'rounded-xl bg-emerald-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-60';
 
-export default function Avistamientos({ id, original, originalLabel, sectorOriginal, direccionOriginal, activo }: {
+export default function Avistamientos({ id, original, originalLabel, sectorOriginal, direccionOriginal, activo, autorReporteId }: {
   id: number | null;
   originalLabel: string;
   sectorOriginal?: string;
   direccionOriginal?: string;
   original?: Coordinates;
   activo: boolean;
+  autorReporteId?: number;
 }) {
   const { user } = useAuth();
+  const esTutor = user?.rol === 'CIUDADANO' && user.id === autorReporteId;
+  const [ubicaciones, setUbicaciones] = useState<Pick<Sighting, 'id' | 'direccion' | 'latitud' | 'longitud'>[]>([]);
   const [items, setItems] = useState<Sighting[]>([]);
   const [focused, setFocused] = useState<Sighting | null>(null);
   const [address, setAddress] = useState('');
@@ -47,6 +51,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
   const [listStatus, setListStatus] = useState('Cargando avistamientos…');
   const request = useRef<AbortController | null>(null);
   const mapPanel = useRef<HTMLDivElement>(null);
+  const ubicacionEnMapa = esTutor ? ubicaciones.find(({ id }) => id === focused?.id) : undefined;
   const endpoint = '/reportes/' + id + '/avistamientos';
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -71,6 +76,28 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
       request.current?.abort();
     };
   }, [activo, load]);
+
+  useEffect(() => {
+    if (!activo || !esTutor) return;
+    const controller = new AbortController();
+    setUbicaciones([]);
+    void apiClient.get<typeof ubicaciones>(endpoint + '/ubicaciones-privadas', { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setUbicaciones(data); })
+      .catch(() => { /* El listado público conserva los puntos aproximados. */ });
+    return () => controller.abort();
+  }, [activo, endpoint, esTutor, items]);
+
+  useEffect(() => {
+    function mostrarAvistamiento() {
+      const hash = window.location.hash;
+      if (/^#avistamiento-\d+$/.test(hash)) {
+        document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'center' });
+      }
+    }
+    mostrarAvistamiento();
+    window.addEventListener('hashchange', mostrarAvistamiento);
+    return () => window.removeEventListener('hashchange', mostrarAvistamiento);
+  }, [items]);
 
   function invalidate() {
     request.current?.abort();
@@ -147,7 +174,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
       setSector('');
       setPoint(undefined);
       setConfirmed(false);
-      setMessage('Avistamiento enviado. Gracias por compartir la pista.');
+      setMessage('Avistamiento guardado. Gracias por compartir la pista.');
       await load();
     } catch (error) {
       const response = (error as { response?: { data?: { message?: unknown } } }).response?.data?.message;
@@ -180,6 +207,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
                 originalLabel={originalLabel}
                 items={items}
                 focused={focused ? { lat: focused.latitud, lng: focused.longitud } : undefined}
+                ubicacionPrivada={ubicacionEnMapa ? { lat: ubicacionEnMapa.latitud, lng: ubicacionEnMapa.longitud } : undefined}
                 point={point}
                 onSelect={canSelect ? (coords) => { void resolve((signal) => reverse(coords, signal)); } : undefined}
               />
@@ -246,10 +274,11 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
             {listStatus && <p role="status" className="text-sm">{listStatus}</p>}
             <ul className="space-y-3">
               {items.map((item) => (
-                <li key={item.id} className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
+                <li key={item.id} id={`avistamiento-${item.id}`} className="target:ring-2 target:ring-emerald-600 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
                   <strong className="break-words text-slate-900">{item.autor}</strong>
                   <p className="break-words text-xs text-slate-600">{new Date(item.fechaAvistamiento).toLocaleString('es-CO', { timeZone: 'America/Bogota' })} · {item.barrioSector}</p>
                   <p className="whitespace-pre-wrap break-words">{item.comentario}</p>
+                  {esTutor && <p className="break-words">{ubicaciones.find(({ id }) => id === item.id)?.direccion}</p>}
                   {item.tieneImagen && <img src={API_BASE_URL + endpoint + '/' + item.id + '/imagen'}
                     alt="Fotografía del avistamiento" loading="lazy" className="max-h-48 rounded-xl object-contain" />}
                   <div className="flex flex-wrap gap-x-4 gap-y-2">

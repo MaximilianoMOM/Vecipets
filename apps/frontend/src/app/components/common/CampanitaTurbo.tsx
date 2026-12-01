@@ -8,12 +8,13 @@ import { obtenerUrlImagen } from '@/lib/reporte-imagen';
 
 type Aviso = {
   id: string;
-  tipo: 'COMUNIDAD' | 'CONFIRMACION';
+  tipo: 'COMUNIDAD' | 'CONFIRMACION' | 'AVISTAMIENTO';
+  avistamientoId?: number;
   estado: 'ACTIVA' | 'ENCONTRADA' | 'FINALIZADA' | 'RETIRADA';
   creadaEn: string;
   leidaEn: string | null;
   reporteId: number | null;
-  contenido: { nombre: string; imagenUrl: string; barrioSector: string; ciudad: string | null } | null;
+  contenido: { nombre: string; imagenUrl?: string; barrioSector: string; ciudad?: string | null } | null;
 };
 type Bandeja = { datos: Aviso[]; noLeidas: number };
 
@@ -53,8 +54,21 @@ export default function CampanitaTurbo() {
     const solicitud = new AbortController();
     const consultar = async () => {
       try {
-        const { data } = await apiClient.get<Bandeja>('/notificaciones/turbo', { signal: solicitud.signal });
-        if (!solicitud.signal.aborted) { setBandeja(data); setError(false); }
+        const [turbo, avistamientos] = await Promise.allSettled([
+          apiClient.get<Bandeja>('/notificaciones/turbo', { signal: solicitud.signal }),
+          apiClient.get<Bandeja>('/notificaciones/avistamientos', { signal: solicitud.signal }),
+        ]);
+        if (solicitud.signal.aborted) return;
+        const alertas = turbo.status === 'fulfilled' ? turbo.value.data : null;
+        const pistas = avistamientos.status === 'fulfilled' ? avistamientos.value.data : null;
+        if (alertas || pistas) {
+          const datos = [
+            ...(alertas?.datos ?? []),
+            ...(pistas?.datos ?? []).map(aviso => ({ ...aviso, tipo: 'AVISTAMIENTO' as const })),
+          ].sort((a, b) => Date.parse(b.creadaEn) - Date.parse(a.creadaEn));
+          setBandeja({ datos, noLeidas: (alertas?.noLeidas ?? 0) + (pistas?.noLeidas ?? 0) });
+        }
+        setError(!alertas || !pistas);
       } catch {
         if (!solicitud.signal.aborted) setError(true);
       }
@@ -64,9 +78,17 @@ export default function CampanitaTurbo() {
     return () => { solicitud.abort(); window.clearInterval(timer); };
   }, [revision]);
 
-  async function marcar(id?: string) {
+  async function marcar(aviso?: Aviso) {
     try {
-      await apiClient.patch(id ? `/notificaciones/turbo/${id}/leida` : '/notificaciones/turbo/leidas');
+      if (aviso) {
+        const categoria = aviso.tipo === 'AVISTAMIENTO' ? 'avistamientos' : 'turbo';
+        await apiClient.patch(`/notificaciones/${categoria}/${aviso.id}/leida`);
+      } else {
+        await Promise.all([
+          apiClient.patch('/notificaciones/turbo/leidas'),
+          apiClient.patch('/notificaciones/avistamientos/leidas'),
+        ]);
+      }
       setRevision(valor => valor + 1);
     } catch {
       setError(true);
@@ -97,11 +119,12 @@ export default function CampanitaTurbo() {
       <ul className="min-h-0 space-y-2 overflow-y-auto overscroll-contain p-2 [scrollbar-width:thin] sm:p-3">
         {bandeja?.datos.map(aviso => {
           const datos = aviso.contenido;
-          const titulo = aviso.estado === 'ENCONTRADA' ? 'Mascota encontrada'
+          const titulo = aviso.tipo === 'AVISTAMIENTO' ? 'Nuevo avistamiento'
+            : aviso.estado === 'ENCONTRADA' ? 'Mascota encontrada'
             : aviso.estado === 'RETIRADA' ? 'Reporte retirado'
               : aviso.estado === 'FINALIZADA' ? 'Alerta Turbo finalizada'
                 : aviso.tipo === 'CONFIRMACION' ? 'Tu Alerta Turbo está activa' : '⚡ ALERTA TURBO — MASCOTA PERDIDA';
-          return <li key={aviso.id} className={`rounded-lg border border-slate-200 p-2.5 text-sm sm:p-3 ${aviso.leidaEn ? 'bg-white' : 'bg-amber-50'}`}>
+          return <li key={`${aviso.tipo}-${aviso.id}`} className={`rounded-lg border border-slate-200 p-2.5 text-sm sm:p-3 ${aviso.leidaEn ? 'bg-white' : 'bg-amber-50'}`}>
             <div className="flex items-start gap-3">
               {datos?.imagenUrl && <img src={obtenerUrlImagen(datos.imagenUrl)} alt={datos.nombre} className="h-14 w-14 shrink-0 rounded-lg object-cover sm:h-16 sm:w-16" />}
               <div className="min-w-0 space-y-1 break-words">
@@ -112,8 +135,8 @@ export default function CampanitaTurbo() {
               </div>
             </div>
             <div className="mt-1 flex flex-wrap gap-x-3 text-blue-700">
-              {aviso.reporteId && <Link href={`/reportes/${aviso.reporteId}`} className="inline-flex min-h-11 items-center font-semibold hover:underline" onClick={() => { setAbierta(false); if (!aviso.leidaEn) void marcar(aviso.id); }}>Ver reporte</Link>}
-              {!aviso.leidaEn && <button type="button" className="min-h-11 text-left font-semibold hover:underline" onClick={() => void marcar(aviso.id)}>Marcar como leída</button>}
+              {aviso.reporteId && <Link href={`/reportes/${aviso.reporteId}${aviso.avistamientoId ? `#avistamiento-${aviso.avistamientoId}` : ''}`} className="inline-flex min-h-11 items-center font-semibold hover:underline" onClick={() => { setAbierta(false); if (!aviso.leidaEn) void marcar(aviso); }}>{aviso.avistamientoId ? 'Ver avistamiento' : 'Ver reporte'}</Link>}
+              {!aviso.leidaEn && <button type="button" className="min-h-11 text-left font-semibold hover:underline" onClick={() => void marcar(aviso)}>Marcar como leída</button>}
             </div>
           </li>;
         })}

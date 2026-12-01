@@ -22,13 +22,14 @@ type Props = {
   originalLabel: string;
   items: { id: number; latitud: number; longitud: number; barrioSector: string }[];
   focused?: Coordinates;
+  ubicacionPrivada?: Coordinates;
   point?: Coordinates;
   onSelect?: (point: Coordinates) => void;
 };
 
-function MapView({ original, items, focused, point, onSelect }: Props) {
+function MapView({ original, items, focused, ubicacionPrivada, point, onSelect }: Props) {
   const map = useMap();
-  const center = focused ?? point;
+  const center = ubicacionPrivada ?? focused ?? point;
   const lat = center?.lat;
   const lng = center?.lng;
 
@@ -53,7 +54,7 @@ function MapView({ original, items, focused, point, onSelect }: Props) {
 }
 
 export default function MapaDetalleReporte(props: Props) {
-  const { original, originalLabel, items, point, onSelect } = props;
+  const { original, originalLabel, items, point, onSelect, ubicacionPrivada } = props;
   const selection = point ?? original ?? defaultCenter;
 
   return (
@@ -69,6 +70,12 @@ export default function MapaDetalleReporte(props: Props) {
           <Popup>Avistamiento aproximado · {item.barrioSector}</Popup>
         </CircleMarker>
       ))}
+      {ubicacionPrivada && (
+        <CircleMarker center={ubicacionPrivada} radius={7} bubblingMouseEvents={false}
+          pathOptions={{ color: '#047857', fillOpacity: 0.85 }}>
+          <Popup>Ubicación exacta del avistamiento</Popup>
+        </CircleMarker>
+      )}
       {original && (
         <CircleMarker center={original} radius={12} bubblingMouseEvents={false} pathOptions={{ color: '#dc2626', fillOpacity: 0.35 }}>
           <Popup>Ubicación original · {originalLabel}</Popup>

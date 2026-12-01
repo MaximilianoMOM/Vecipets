@@ -436,6 +436,7 @@ export default function ReporteDetallePage() {
           key={reporteId}
           id={reporteId}
           activo={avistamientosActivos}
+          autorReporteId={reporte.usuario?.id}
           original={
             coordenadas
               ? {
