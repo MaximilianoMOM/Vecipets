@@ -23,7 +23,7 @@ export class NotificacionesTurboController {
           CASE WHEN reporte.estado = 'PUBLICO' AND reporte.estado_aprobacion = 'APROBADO' AND ${publicacionVigenteSql('reporte.publicado_en')}
             OR n.tipo = 'CONFIRMACION' THEN reporte.id END AS "reporteId",
           CASE WHEN reporte.estado IN ('PUBLICO', 'RESUELTO') AND reporte.estado_aprobacion = 'APROBADO' AND ${publicacionVigenteSql('reporte.publicado_en')}
-            OR n.tipo = 'CONFIRMACION' THEN a.contenido END AS contenido,
+            OR n.tipo = 'CONFIRMACION' THEN a.contenido - ARRAY['notificacionAdminLeida', 'revisionAdminTurbo'] END AS contenido,
           CASE WHEN reporte.estado = 'RESUELTO' THEN 'ENCONTRADA'
             WHEN ${vigenciaTurboSql} AND a.publicada_en = reporte.turbo_activada_en THEN 'ACTIVA'
             WHEN reporte.estado = 'PUBLICO' AND reporte.estado_aprobacion = 'APROBADO' AND ${publicacionVigenteSql('reporte.publicado_en')} THEN 'FINALIZADA'

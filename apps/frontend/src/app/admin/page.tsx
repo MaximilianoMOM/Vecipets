@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   Zap,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import apiClient from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
+import { obtenerUrlImagen } from '@/lib/reporte-imagen';
 import AccountLayout, { accountCard } from '../components/common/AccountLayout';
 import UsuariosAdmin from './UsuariosAdmin';
 
@@ -58,6 +59,13 @@ interface ReporteModeracion {
   };
 }
 
+type DetalleTurbo = {
+  reporte: ReporteModeracion & { imagenUrl: string; [campo: string]: unknown };
+  pago: { estado: string; referencia: string; montoCentavos: number; moneda: string; transaccion: string | null };
+  puedeConfirmar: boolean;
+  versionReporte: string;
+};
+
 export default function AdminPage() {
     const { user, loading } = useAuth();
 
@@ -85,6 +93,23 @@ function AdminDashboard() {
 
   // Estado Notificaciones Turbo
   const [notificaciones, setNotificaciones] = useState<NotificacionAdmin[]>([]);
+  const [avisoTurbo, setAvisoTurbo] = useState<NotificacionAdmin | null>(null);
+  const [detalleTurbo, setDetalleTurbo] = useState<DetalleTurbo | null>(null);
+  const [revisoPago, setRevisoPago] = useState(false);
+  const [revisoReporte, setRevisoReporte] = useState(false);
+  const [cargandoDetalle, setCargandoDetalle] = useState(false);
+  const [publicandoTurbo, setPublicandoTurbo] = useState(false);
+  const [resultadoTurbo, setResultadoTurbo] = useState<{ error: boolean; mensaje: string } | null>(null);
+  const dialogoTurbo = useRef<HTMLDialogElement>(null);
+  const publicacionEnCurso = useRef(false);
+
+  useEffect(() => {
+    const dialogo = dialogoTurbo.current;
+    if (!dialogo || (!cargandoDetalle && !publicandoTurbo)) return;
+    const impedirCierre = (event: Event) => event.preventDefault();
+    dialogo.addEventListener('cancel', impedirCierre);
+    return () => dialogo.removeEventListener('cancel', impedirCierre);
+  }, [cargandoDetalle, publicandoTurbo]);
   const [cargandoNotif, setCargandoNotif] = useState(false);
   const [errorNotif, setErrorNotif] = useState<string | null>(null);
 
@@ -126,6 +151,54 @@ function AdminDashboard() {
     void cargarNotificaciones();
     void cargarReportes();
   }, [cargarNotificaciones, cargarReportes]);
+
+  const rutaTurbo = (id: string) => `/reportes/moderacion/notificaciones/${encodeURIComponent(id)}/turbo`;
+
+  async function revisarTurbo(aviso: NotificacionAdmin, mensajeRevision?: string) {
+    setAvisoTurbo(aviso);
+    setDetalleTurbo(null);
+    setRevisoPago(false);
+    setRevisoReporte(false);
+    setResultadoTurbo(mensajeRevision ? { error: true, mensaje: mensajeRevision } : null);
+    setCargandoDetalle(true);
+    if (dialogoTurbo.current && !dialogoTurbo.current.open) dialogoTurbo.current.showModal();
+    try {
+      const { data } = await apiClient.get<DetalleTurbo>(rutaTurbo(aviso.id));
+      setDetalleTurbo(data);
+    } catch {
+      setResultadoTurbo({ error: true, mensaje: mensajeRevision || 'No se pudo cargar el reporte y el pago. Vuelve a intentarlo.' });
+    } finally {
+      setCargandoDetalle(false);
+    }
+  }
+
+  async function confirmarTurbo() {
+    if (!avisoTurbo || !detalleTurbo?.puedeConfirmar || !revisoPago || !revisoReporte || publicacionEnCurso.current) return;
+    publicacionEnCurso.current = true;
+    setPublicandoTurbo(true);
+    setResultadoTurbo(null);
+    try {
+      const { data } = await apiClient.patch<{ reporteId: number; leida: boolean }>(rutaTurbo(avisoTurbo.id), {
+        versionReporte: detalleTurbo.versionReporte,
+      });
+      setDetalleTurbo({
+        ...detalleTurbo,
+        puedeConfirmar: false,
+        reporte: { ...detalleTurbo.reporte, estado: 'PUBLICO', estadoAprobacion: 'APROBADO', esTurbo: true },
+      });
+      setResultadoTurbo(data.leida
+        ? { error: false, mensaje: '¡Alerta Turbo publicada exitosamente! El reporte ha sido aprobado, la alerta Turbo está activa y la notificación se ha marcado como leída.' }
+        : { error: true, mensaje: 'La alerta se publicó, pero la notificación sigue pendiente de lectura.' });
+      await Promise.all([cargarNotificaciones(), cargarReportes()]);
+    } catch (error: any) {
+      const respuesta = error.response?.data;
+      if (respuesta?.code === 'REPORTE_MODIFICADO') await revisarTurbo(avisoTurbo, respuesta.message);
+      else setResultadoTurbo({ error: true, mensaje: respuesta?.message || 'No se pudo confirmar el resultado. Puedes reintentar sin duplicar la activación.' });
+    } finally {
+      publicacionEnCurso.current = false;
+      setPublicandoTurbo(false);
+    }
+  }
 
   // Marcar notificación como leída
   const handleMarcarLeida = async (id: string) => {
@@ -212,6 +285,56 @@ function AdminDashboard() {
           </div>
         </div>
 
+        <dialog ref={dialogoTurbo} aria-labelledby="detalle-pago-turbo"
+          className="fixed inset-0 !m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl bg-white p-4 text-slate-900 shadow-xl backdrop:bg-slate-900/50 sm:p-6">
+          <h2 id="detalle-pago-turbo" className="text-lg font-black">Revisar pago y reporte Turbo</h2>
+          {cargandoDetalle && <p role="status" className="mt-4 flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" /> Cargando detalle…</p>}
+          {detalleTurbo && (
+            <div className="mt-4 space-y-4 text-sm">
+              <section aria-label="Datos del pago" className="space-y-1 rounded-xl border border-slate-200 p-3 break-words">
+                <h3 className="font-bold">Pago de Alerta Turbo</h3>
+                <p><strong>Estado registrado:</strong> {detalleTurbo.pago.estado}</p>
+                <p><strong>Importe:</strong> {new Intl.NumberFormat('es-CO', { style: 'currency', currency: detalleTurbo.pago.moneda }).format(detalleTurbo.pago.montoCentavos / 100)}</p>
+                <p><strong>Referencia:</strong> {detalleTurbo.pago.referencia}</p>
+                <p><strong>Transacción Wompi:</strong> {detalleTurbo.pago.transaccion ?? 'Sin confirmar'}</p>
+                <p><strong>Fecha del aviso:</strong> {avisoTurbo && new Date(avisoTurbo.fechaPago).toLocaleString('es-CO')}</p>
+              </section>
+              <section aria-label="Contenido del reporte" className="space-y-2 break-words rounded-xl border border-slate-200 p-3">
+                <h3 className="font-bold">#{detalleTurbo.reporte.id} · {detalleTurbo.reporte.nombre}</h3>
+                {detalleTurbo.reporte.imagenUrl && <img src={obtenerUrlImagen(detalleTurbo.reporte.imagenUrl)} alt={detalleTurbo.reporte.nombre} className="max-h-60 w-full rounded-lg bg-slate-50 object-contain" />}
+                <p className="whitespace-pre-wrap">{detalleTurbo.reporte.descripcion}</p>
+                <dl className="grid gap-2 sm:grid-cols-2">
+                  {[
+                    ['tipo', 'Tipo'], ['especie', 'Especie'], ['raza', 'Raza'], ['color', 'Color'], ['tamano', 'Tamaño'],
+                    ['sexo', 'Sexo'], ['edad', 'Edad'], ['fechaEvento', 'Fecha del suceso'], ['barrioSector', 'Barrio'],
+                    ['departamento', 'Departamento'], ['ciudad', 'Ciudad'], ['direccion', 'Dirección'], ['referencia', 'Referencia de ubicación'],
+                    ['latitud', 'Latitud'], ['longitud', 'Longitud'], ['recompensa', 'Recompensa'], ['estado', 'Estado del reporte'],
+                  ].map(([campo, etiqueta]) => {
+                    const valor = detalleTurbo.reporte[campo];
+                    return valor != null && valor !== '' && <div key={campo}><dt className="font-semibold">{etiqueta}</dt><dd>{String(valor)}</dd></div>;
+                  })}
+                </dl>
+              </section>
+              {detalleTurbo.puedeConfirmar ? (
+                <fieldset disabled={publicandoTurbo} className="space-y-1">
+                  <legend className="font-bold">Confirmación de revisión</legend>
+                  <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={revisoPago} onChange={event => setRevisoPago(event.target.checked)} /> He verificado los datos del pago.</label>
+                  <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={revisoReporte} onChange={event => setRevisoReporte(event.target.checked)} /> He revisado el contenido del reporte.</label>
+                </fieldset>
+              ) : !resultadoTurbo && <p className="text-slate-600">El estado actual del pago o del reporte no permite realizar esta aprobación.</p>}
+            </div>
+          )}
+          {resultadoTurbo && <p role={resultadoTurbo.error ? 'alert' : 'status'} className={`mt-4 rounded-xl p-3 text-sm font-semibold ${resultadoTurbo.error ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'}`}>{resultadoTurbo.mensaje}</p>}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <button type="button" disabled={cargandoDetalle || publicandoTurbo} onClick={() => dialogoTurbo.current?.close()} className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-bold disabled:opacity-50">Cerrar</button>
+            {detalleTurbo?.puedeConfirmar && <button type="button" disabled={!revisoPago || !revisoReporte || publicandoTurbo} onClick={() => void confirmarTurbo()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
+              {publicandoTurbo && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />}
+              {publicandoTurbo ? 'Verificando y publicando…' : 'Confirmar pago y publicar'}
+            </button>}
+          </div>
+        </dialog>
+
         {/* Pestañas de Navegación */}
         <div className="flex gap-2 bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200">
           <button
@@ -254,9 +377,9 @@ function AdminDashboard() {
             <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900">
               <Zap className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 fill-amber-500" />
               <div>
-                <p className="font-bold">Notificaciones estrictamente informativas</p>
+                <p className="font-bold">Notificaciones administrativas</p>
                 <p className="text-amber-800 mt-0.5">
-                  Wompi confirma el pago de la Alerta Turbo. El reporte se publica después de la revisión en la pestaña de moderación.
+                  Revisa el pago y el contenido del reporte para publicar la Alerta Turbo desde su notificación.
                 </p>
               </div>
             </div>
@@ -339,8 +462,12 @@ function AdminDashboard() {
                       </div>
                     </div>
 
-                    {/* Acciones de la Notificación (Informativa, sin botones de aprobar/rechazar) */}
-                    <div className="flex items-center gap-2 shrink-0 pt-2 sm:pt-0">
+                    <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0">
+                      {notif.titulo === 'Nuevo pago de Alerta Turbo' && !!notif.reporteId && !notif.reservaId && (
+                        <button type="button" onClick={() => void revisarTurbo(notif)} className="rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700">
+                          Revisar pago y reporte
+                        </button>
+                      )}
                       <Link
                         href={notif.enlaceReporte}
                         className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition flex items-center gap-1.5"

@@ -146,6 +146,20 @@ export class ReportesController {
     return this.reportesService.obtenerParaModeracion();
   }
 
+  @Get('moderacion/notificaciones/:id/turbo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR')
+  detalleTurboNotificado(@Param('id') id: string) {
+    return this.reportesService.detalleTurboNotificado(id);
+  }
+
+  @Patch('moderacion/notificaciones/:id/turbo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR')
+  publicarTurboNotificado(@Param('id') id: string, @Body('versionReporte') versionReporte: unknown) {
+    return this.reportesService.publicarTurboNotificado(id, versionReporte);
+  }
+
   /**
    * Consultar detalle de un reporte por ID.
    * Los reportes públicos son visibles para todos. Los pendientes/rechazados

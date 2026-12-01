@@ -1,4 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -14,7 +16,7 @@ export class NotificacionesService {
   private readonly rutaFallback: string;
   private notificaciones: Map<string, NotificacionAdminTurbo> = new Map();
 
-  constructor() {
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {
     const directorioBase = path.resolve(process.cwd(), 'uploads');
     if (!fs.existsSync(directorioBase)) {
       try {
@@ -127,7 +129,24 @@ export class NotificacionesService {
    */
   async obtenerNotificacionesAdmin(): Promise<NotificacionAdminTurbo[]> {
     const items = Array.from(this.notificaciones.values());
-    return items.sort((a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime());
+    const candidatas = items.filter(item => !item.leida && this.esPagoTurbo(item));
+    const leidas: { referencia: string }[] = candidatas.length ? await this.dataSource.query(`
+      SELECT contenido->>'notificacionAdminLeida' AS referencia FROM activaciones_turbo
+      WHERE contenido->>'notificacionAdminLeida' = ANY($1::text[])
+    `, [candidatas.map(item => item.referencia)]) : [];
+    const referenciasLeidas = new Set(leidas.map(item => item.referencia));
+    return items.map(item => this.esPagoTurbo(item) && referenciasLeidas.has(item.referencia) ? { ...item, leida: true } : item)
+      .sort((a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime());
+  }
+
+  private esPagoTurbo(notificacion: NotificacionAdminTurbo): boolean {
+    return notificacion.titulo === 'Nuevo pago de Alerta Turbo' && !!notificacion.reporteId && !notificacion.reservaId;
+  }
+
+  obtenerAvisoPagoTurbo(id: string): NotificacionAdminTurbo {
+    const aviso = [...this.notificaciones.values()].find(item => item.id === id && this.esPagoTurbo(item));
+    if (!aviso) throw new NotFoundException('No existe esta notificación de pago Turbo.');
+    return aviso;
   }
 
   /**
