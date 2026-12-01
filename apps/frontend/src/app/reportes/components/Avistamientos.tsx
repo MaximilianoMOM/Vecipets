@@ -36,7 +36,9 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
   activo: boolean;
   autorReporteId?: number;
 }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  const rolPuedeEnviar = user?.rol === 'CIUDADANO' || user?.rol === 'REFUGIO' || user?.rol === 'VETERINARIA';
+  const puedeEnviar = rolPuedeEnviar && user.estadoAprobacion === 'APROBADO' && user.correoVerificado;
   const esTutor = user?.rol === 'CIUDADANO' && user.id === autorReporteId;
   const [ubicaciones, setUbicaciones] = useState<Pick<Sighting, 'id' | 'direccion' | 'latitud' | 'longitud'>[]>([]);
   const [items, setItems] = useState<Sighting[]>([]);
@@ -203,7 +205,7 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
     }
   }
 
-  const canSelect = activo && user?.rol === 'CIUDADANO' && !esTutor;
+  const canSelect = activo && puedeEnviar && !esTutor;
   const showMap = original || items.length > 0 || canSelect;
 
   return (
@@ -250,8 +252,10 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
               <h2 className="text-xl font-bold text-slate-900">¿Viste esta mascota?</h2>
               <p className="text-sm text-slate-600">Ayúdanos a encontrarla. Cuéntanos dónde y cuándo la viste.</p>
             </div>
-            {!user ? <Link href="/login" className="font-semibold text-emerald-800 underline">Inicia sesión para enviar un avistamiento</Link>
-              : user.rol !== 'CIUDADANO' ? <p className="text-sm">Los ciudadanos pueden registrar avistamientos.</p> : (
+            {loading ? <p role="status" className="text-sm">Comprobando tu sesión…</p>
+              : !user ? <Link href="/login" className="font-semibold text-emerald-800 underline">Inicia sesión para enviar un avistamiento</Link>
+              : !rolPuedeEnviar ? <p className="text-sm">Los ciudadanos, refugios y veterinarias pueden registrar avistamientos.</p>
+              : !puedeEnviar ? <p className="text-sm">Tu cuenta debe estar aprobada y tu correo verificado para enviar un avistamiento.</p> : (
               <form onSubmit={submit} className="space-y-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="text-sm">Dirección
