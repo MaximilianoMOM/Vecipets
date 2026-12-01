@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bell } from 'lucide-react';
+import { Bell, X } from 'lucide-react';
 import apiClient from '@/lib/api-client';
 import { obtenerUrlImagen } from '@/lib/reporte-imagen';
 
@@ -22,6 +22,32 @@ export default function CampanitaTurbo() {
   const [bandeja, setBandeja] = useState<Bandeja | null>(null);
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
+  const contenedor = useRef<HTMLDivElement>(null);
+  const campana = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!abierta) return;
+
+    const cerrarFuera = (event: PointerEvent) => {
+      if (contenedor.current && !event.composedPath().includes(contenedor.current)) {
+        setAbierta(false);
+      }
+    };
+    const cerrarConEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setAbierta(false);
+      campana.current?.focus();
+    };
+
+    document.addEventListener('pointerdown', cerrarFuera, true);
+    document.addEventListener('keydown', cerrarConEscape);
+    return () => {
+      document.removeEventListener('pointerdown', cerrarFuera, true);
+      document.removeEventListener('keydown', cerrarConEscape);
+    };
+  }, [abierta]);
 
   useEffect(() => {
     const solicitud = new AbortController();
@@ -47,33 +73,47 @@ export default function CampanitaTurbo() {
     }
   }
 
-  return <div className="relative" onKeyDown={event => { if (event.key === 'Escape') setAbierta(false); }}>
-    <button type="button" aria-label={`Notificaciones, ${bandeja?.noLeidas ?? 0} no leídas`}
-      aria-expanded={abierta} onClick={() => setAbierta(!abierta)}
+  return <div ref={contenedor} className="lg:relative">
+    <button ref={campana} type="button" aria-label={`Notificaciones, ${bandeja?.noLeidas ?? 0} no leídas`}
+      aria-expanded={abierta} aria-controls={abierta ? panelId : undefined} onClick={() => setAbierta(valor => !valor)}
       className="relative rounded-lg p-2 text-slate-700 hover:bg-slate-100">
       <Bell aria-hidden="true" size={21} />
       {!!bandeja?.noLeidas && <span className="absolute -right-1 -top-1 rounded-full bg-red-700 px-1 text-xs text-white">{bandeja.noLeidas}</span>}
     </button>
-    {abierta && <section aria-label="Notificaciones" className="absolute right-0 z-50 mt-2 w-[min(19rem,80vw)] rounded-xl border bg-white p-3 shadow-xl">
-      {!!bandeja?.noLeidas && <button type="button" onClick={() => void marcar()} className="mb-2 text-sm font-semibold text-blue-700">Marcar todas como leídas</button>}
-      {error && <p role="status" className="text-sm">No fue posible actualizar las notificaciones.</p>}
-      {bandeja?.datos.length === 0 && <p className="text-sm">Aún no tienes notificaciones.</p>}
-      <ul className="max-h-96 space-y-2 overflow-auto">
+    {abierta && <section id={panelId} aria-labelledby={`${panelId}-titulo`}
+      className="absolute inset-x-2 top-full z-50 mx-auto mt-2 flex max-h-[min(34rem,calc(100dvh-6rem))] max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl sm:inset-x-4 lg:left-auto lg:right-0 lg:mx-0 lg:w-[28rem]">
+      <div className="shrink-0 border-b border-slate-200 px-3 py-1 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <h2 id={`${panelId}-titulo`} className="font-bold text-slate-900">Notificaciones</h2>
+          <button type="button" aria-label="Cerrar notificaciones" onClick={() => { setAbierta(false); campana.current?.focus(); }}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100">
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+        {!!bandeja?.noLeidas && <button type="button" onClick={() => void marcar()} className="min-h-11 text-left text-sm font-semibold text-blue-700 hover:underline">Marcar todas como leídas</button>}
+      </div>
+      {error && <p role="status" className="px-3 py-2 text-sm">No fue posible actualizar las notificaciones.</p>}
+      {bandeja?.datos.length === 0 && <p className="p-3 text-sm">Aún no tienes notificaciones.</p>}
+      <ul className="min-h-0 space-y-2 overflow-y-auto overscroll-contain p-2 [scrollbar-width:thin] sm:p-3">
         {bandeja?.datos.map(aviso => {
           const datos = aviso.contenido;
           const titulo = aviso.estado === 'ENCONTRADA' ? 'Mascota encontrada'
             : aviso.estado === 'RETIRADA' ? 'Reporte retirado'
               : aviso.estado === 'FINALIZADA' ? 'Alerta Turbo finalizada'
                 : aviso.tipo === 'CONFIRMACION' ? 'Tu Alerta Turbo está activa' : '⚡ ALERTA TURBO — MASCOTA PERDIDA';
-          return <li key={aviso.id} className={`rounded-lg p-2 text-sm ${aviso.leidaEn ? 'bg-white' : 'bg-amber-50'}`}>
-            {datos?.imagenUrl && <img src={obtenerUrlImagen(datos.imagenUrl)} alt={datos.nombre} className="mb-1 h-14 w-14 rounded object-cover" />}
-            <p className="font-bold">{titulo}</p>
-            {datos && <p>{datos.nombre} · {[datos.barrioSector, datos.ciudad].filter(Boolean).join(', ')}</p>}
-            {aviso.estado === 'ACTIVA' && aviso.tipo === 'COMUNIDAD' && <p>Ayúdanos a encontrar a {datos?.nombre}. Consulta su reporte si tienes información.</p>}
-            <time dateTime={aviso.creadaEn}>{new Date(aviso.creadaEn).toLocaleString('es-CO')}</time>
-            <div className="flex flex-wrap gap-2 text-blue-700">
-              {aviso.reporteId && <Link href={`/reportes/${aviso.reporteId}`} onClick={() => { setAbierta(false); if (!aviso.leidaEn) void marcar(aviso.id); }}>Ver reporte</Link>}
-              {!aviso.leidaEn && <button type="button" onClick={() => void marcar(aviso.id)}>Marcar como leída</button>}
+          return <li key={aviso.id} className={`rounded-lg border border-slate-200 p-2.5 text-sm sm:p-3 ${aviso.leidaEn ? 'bg-white' : 'bg-amber-50'}`}>
+            <div className="flex items-start gap-3">
+              {datos?.imagenUrl && <img src={obtenerUrlImagen(datos.imagenUrl)} alt={datos.nombre} className="h-14 w-14 shrink-0 rounded-lg object-cover sm:h-16 sm:w-16" />}
+              <div className="min-w-0 space-y-1 break-words">
+                <p className="font-bold text-slate-900">{titulo}</p>
+                {datos && <p className="text-slate-700"><strong>{datos.nombre}</strong> · {[datos.barrioSector, datos.ciudad].filter(Boolean).join(', ')}</p>}
+                {aviso.estado === 'ACTIVA' && aviso.tipo === 'COMUNIDAD' && <p className="text-slate-700">Ayúdanos a encontrar a {datos?.nombre}. Consulta su reporte si tienes información.</p>}
+                <time dateTime={aviso.creadaEn} className="block text-sm text-slate-600">{new Date(aviso.creadaEn).toLocaleString('es-CO')}</time>
+              </div>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 text-blue-700">
+              {aviso.reporteId && <Link href={`/reportes/${aviso.reporteId}`} className="inline-flex min-h-11 items-center font-semibold hover:underline" onClick={() => { setAbierta(false); if (!aviso.leidaEn) void marcar(aviso.id); }}>Ver reporte</Link>}
+              {!aviso.leidaEn && <button type="button" className="min-h-11 text-left font-semibold hover:underline" onClick={() => void marcar(aviso.id)}>Marcar como leída</button>}
             </div>
           </li>;
         })}
