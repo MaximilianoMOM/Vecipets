@@ -28,7 +28,7 @@ export function TarjetaAlertaTurbo({ mascota, vista = 'listado' }: {
   );
 
   return (
-    <article className={`flex min-w-0 flex-col overflow-hidden rounded-3xl border bg-white ${bordeAlertaTurbo}`}>
+    <article className={`flex min-w-0 flex-col overflow-hidden rounded-3xl border bg-white ${bordeAlertaTurbo} ${enCarrusel ? 'transition-[transform,box-shadow] duration-300 hover:shadow-[0_8px_20px_rgba(220,38,38,0.5)] motion-safe:hover:-translate-y-1' : ''}`}>
       {enCarrusel && <div className="px-3 py-2">{insignia}</div>}
       <div className={`relative w-full shrink-0 overflow-hidden bg-slate-100 ${enCarrusel ? 'aspect-[4/3] max-h-80' : 'h-48'}`}>
         <FotoReporte
