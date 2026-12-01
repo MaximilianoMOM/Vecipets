@@ -58,7 +58,7 @@ export class AvistamientosController {
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('CIUDADANO')
+  @Roles('CIUDADANO', 'REFUGIO', 'VETERINARIA')
   @UseInterceptors(FileInterceptor('imagen', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
   async crear(
     @Param('reporteId', ParseIntPipe) reporteId: number,
