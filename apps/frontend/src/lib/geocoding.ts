@@ -10,8 +10,8 @@ let nextNominatimRequest = 0;
 
 async function request<T>(path: string, params: Record<string, string>, signal: AbortSignal): Promise<T> {
   const base = process.env.NEXT_PUBLIC_GEOCODER_URL;
-  if (!base) throw new Error('El servicio de direcciones todavía no está configurado.');
-  const url = new URL(base.replace(/\/+$/, '') + '/' + path);
+  if (!base?.trim()) throw new Error('La búsqueda por dirección no está habilitada. Selecciona un punto en el mapa o usa Mi ubicación.');
+  const url = new URL(base.trim().replace(/\/+$/, '') + '/' + path);
   url.search = new URLSearchParams({ format: 'jsonv2', addressdetails: '1', ...params }).toString();
   const isPublicNominatim = url.hostname === 'nominatim.openstreetmap.org';
   if (isPublicNominatim) {
@@ -35,9 +35,16 @@ async function request<T>(path: string, params: Record<string, string>, signal: 
   return data;
 }
 
+function formatSector(address: Address['address'] = {}) {
+  return [
+    address.neighbourhood || address.suburb || address.quarter || address.city_district,
+    address.city || address.town || address.village || address.municipality,
+  ].filter(Boolean).join(', ').slice(0, 150);
+}
+
 export async function searchAddress(address: string, signal: AbortSignal) {
   const results = await request<Address[]>('search', {
-    q: address,
+    q: address.replace(/\s*#\s*/g, ' '),
     countrycodes: 'co',
     viewbox: '-75.74,6.46,-75.43,6.05',
     limit: '1',
@@ -45,7 +52,7 @@ export async function searchAddress(address: string, signal: AbortSignal) {
   const result = results[0];
   const point = { lat: Number(result?.lat), lng: Number(result?.lon) };
   if (!result?.display_name || !validCoordinates(point)) throw new Error('No encontramos la dirección. Incluye el municipio o selecciona el punto en el mapa.');
-  return { ...point, address: result.display_name.slice(0, 200) };
+  return { ...point, sector: formatSector(result.address) };
 }
 
 function normalizarDireccion(direccion: string) {
@@ -83,10 +90,9 @@ export async function reverseAddress(point: Coordinates, signal: AbortSignal) {
   if (!validCoordinates(point)) throw new Error('Las coordenadas no son válidas.');
   const result = await request<Address>('reverse', { lat: String(point.lat), lon: String(point.lng) }, signal);
   if (!result.display_name) throw new Error('No encontramos una dirección para ese punto.');
-  const address = result.address ?? {};
   return {
     address: result.display_name.slice(0, 200),
-    sector: [address.neighbourhood || address.suburb || address.quarter, address.city || address.town || address.village].filter(Boolean).join(', ').slice(0, 150),
+    sector: formatSector(result.address),
   };
 }
 
@@ -96,7 +102,7 @@ export function locate(): Promise<Coordinates> {
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => resolve({ lat: coords.latitude, lng: coords.longitude }),
       () => reject(new Error('No se pudo obtener tu ubicación. Revisa el permiso del navegador.')),
-      { timeout: 10000 },
+      { timeout: 10000, enableHighAccuracy: true },
     );
   });
 }

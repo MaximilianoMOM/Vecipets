@@ -44,7 +44,8 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
   const [address, setAddress] = useState('');
   const [sector, setSector] = useState('');
   const [point, setPoint] = useState<Coordinates>();
-  const [confirmed, setConfirmed] = useState(false);
+  const [origenPunto, setOrigenPunto] = useState<'direccion' | 'coordenadas' | null>(null);
+  const confirmed = origenPunto !== null;
   const [finding, setFinding] = useState(false);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
@@ -99,21 +100,29 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
     return () => window.removeEventListener('hashchange', mostrarAvistamiento);
   }, [items]);
 
-  function invalidate() {
+  function cancelarConsulta() {
     request.current?.abort();
-    setConfirmed(false);
     setFinding(false);
     setMessage('');
   }
 
+  function editarDireccion() {
+    cancelarConsulta();
+    if (origenPunto === 'direccion') {
+      setOrigenPunto(null);
+      setPoint(undefined);
+    }
+  }
+
   async function resolve(operation: (signal: AbortSignal) => Promise<void>) {
-    invalidate();
+    cancelarConsulta();
+    setOrigenPunto(null);
+    setPoint(undefined);
     const controller = new AbortController();
     request.current = controller;
     setFinding(true);
     try {
       await operation(controller.signal);
-      if (!controller.signal.aborted) setConfirmed(true);
     } catch (error) {
       if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : 'No se pudo confirmar la ubicación.');
     } finally {
@@ -123,12 +132,20 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
 
   async function reverse(coords: Coordinates, signal: AbortSignal) {
     if (signal.aborted) return;
+    if (!validCoordinates(coords)) throw new Error('Las coordenadas no son válidas.');
     setFocused(null);
     setPoint(coords);
-    const result = await reverseAddress(coords, signal);
-    if (signal.aborted) return;
-    setAddress(result.address);
-    setSector(result.sector);
+    setOrigenPunto('coordenadas');
+    try {
+      const result = await reverseAddress(coords, signal);
+      if (signal.aborted) return;
+      setAddress(result.address);
+      if (result.sector) setSector(result.sector);
+    } catch {
+      if (!signal.aborted) {
+        setMessage('El punto quedó marcado. Escribe o revisa la dirección y el barrio antes de enviar.');
+      }
+    }
   }
 
   function search() {
@@ -138,7 +155,8 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
       if (!signal.aborted) {
         setFocused(null);
         setPoint({ lat: result.lat, lng: result.lng });
-        setAddress(result.address);
+        if (!sector.trim() && result.sector) setSector(result.sector);
+        setOrigenPunto('direccion');
       }
     });
   }
@@ -173,12 +191,13 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
       setAddress('');
       setSector('');
       setPoint(undefined);
-      setConfirmed(false);
+      setOrigenPunto(null);
       setMessage('Avistamiento guardado. Gracias por compartir la pista.');
       await load();
     } catch (error) {
       const response = (error as { response?: { data?: { message?: unknown } } }).response?.data?.message;
-      setMessage(typeof response === 'string' ? response : 'No se pudo enviar el avistamiento.');
+      setMessage(Array.isArray(response) ? response.join('. ')
+        : typeof response === 'string' ? response : 'No se pudo enviar el avistamiento.');
     } finally {
       setSending(false);
     }
@@ -237,12 +256,12 @@ export default function Avistamientos({ id, original, originalLabel, sectorOrigi
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="text-sm">Dirección
                     <input className={field} name="direccion" value={address} required minLength={3} maxLength={200}
-                      onChange={(event) => { invalidate(); setAddress(event.target.value); }}
+                      onChange={(event) => { editarDireccion(); setAddress(event.target.value); }}
                       onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); search(); } }} />
                   </label>
                   <label className="text-sm">Barrio o sector
                     <input className={field} name="barrioSector" value={sector} required minLength={2} maxLength={150}
-                      onChange={(event) => { invalidate(); setSector(event.target.value); }} />
+                      onChange={(event) => { editarDireccion(); setSector(event.target.value); }} />
                   </label>
                   <label className="text-sm">Fecha y hora
                     <input className={field} name="fechaAvistamiento" type="datetime-local" required />
