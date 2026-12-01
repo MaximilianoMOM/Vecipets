@@ -142,8 +142,15 @@ export class ReportesController {
   @Get('moderacion')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMINISTRADOR')
-  obtenerParaModeracion() {
-    return this.reportesService.obtenerParaModeracion();
+  obtenerParaModeracion(@Query('soloPendientes') soloPendientes?: string) {
+    return this.reportesService.obtenerParaModeracion(soloPendientes === 'true');
+  }
+
+  @Get('moderacion/historial')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR')
+  obtenerHistorialModeracion(@Query() filtros: Record<string, unknown>) {
+    return this.reportesService.obtenerHistorialModeracion(filtros);
   }
 
   @Get('moderacion/notificaciones/:id/turbo')

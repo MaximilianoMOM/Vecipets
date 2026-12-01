@@ -11,6 +11,7 @@ export interface NotificacionAdminTurbo {
   estado: string;
   enlaceReporte: string;
   leida: boolean;
+  bandeja?: 'PENDIENTE_TURBO' | 'GESTIONADA_TURBO' | 'OPERATIVA';
   creadoEn: Date | string;
 }
 

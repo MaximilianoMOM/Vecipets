@@ -15,7 +15,7 @@ import { EstadoAprobacionReporte, EstadoReporte, Reporte, TipoReporte } from './
 import { DURACION_TURBO_MS } from './vigencia-publicacion';
 
 describe('Permisos de publicación Turbo desde notificaciones', () => {
-  it.each(['detalleTurboNotificado', 'publicarTurboNotificado'] as const)('restringe %s al administrador', metodo => {
+  it.each(['detalleTurboNotificado', 'publicarTurboNotificado', 'obtenerHistorialModeracion'] as const)('restringe %s al administrador', metodo => {
     const guard = new RolesGuard(new Reflector());
     const contexto = (rol: string) => ({
       getHandler: () => ReportesController.prototype[metodo],
@@ -202,5 +202,62 @@ describe.skipIf(!urlPrueba)('Publicación Turbo administrativa con PostgreSQL ai
       await edicion.release();
       await aprobacion;
     }
+  });
+
+  it('persiste decisiones y separa la publicación normal de las solicitudes Turbo posteriores', async () => {
+    const normal = await preparar();
+    await db.manager.update(Pago, normal.pago.id, { concepto: ConceptoPago.LEGADO });
+    await reportes.actualizar(normal.reporte.id, { estadoAprobacion: EstadoAprobacionReporte.APROBADO }, normal.usuario.id, true);
+    const posterior = await preparar(true);
+    await db.manager.update(Pago, posterior.pago.id, { reporte: { id: normal.reporte.id }, usuario: { id: normal.usuario.id } });
+    expect((await reportes.obtenerParaModeracion(true)).find(item => item.id === normal.reporte.id)?.solicitudesTurbo)
+      .toEqual([expect.objectContaining({ id: posterior.pago.id })]);
+    const historial = () => reportes.obtenerHistorialModeracion({ buscar: `#${normal.reporte.id}` });
+    expect((await historial()).datos).toEqual([expect.objectContaining({ id: `reporte:${normal.reporte.id}`, tipo: 'NORMAL', estado: 'APROBADO' })]);
+    await reportes.moderarTurbo(normal.reporte.id, posterior.pago.id, EstadoAprobacionReporte.RECHAZADO);
+    await expect(reportes.moderarTurbo(normal.reporte.id, posterior.pago.id, EstadoAprobacionReporte.APROBADO)).rejects.toMatchObject({ status: 409 });
+    expect((await reportes.obtenerParaModeracion(true)).some(item => item.id === normal.reporte.id)).toBe(false);
+    expect((await historial()).datos).toEqual([
+      expect.objectContaining({ id: `reporte:${normal.reporte.id}`, tipo: 'NORMAL', estado: 'APROBADO' }),
+      expect.objectContaining({ id: `turbo:${posterior.pago.id}`, tipo: 'TURBO', estado: 'RECHAZADO', fecha: null, estadoPago: 'APROBADO' }),
+    ]);
+
+    const rechazado = await preparar();
+    await db.manager.update(Pago, rechazado.pago.id, { concepto: ConceptoPago.LEGADO });
+    await reportes.actualizar(rechazado.reporte.id, { estadoAprobacion: EstadoAprobacionReporte.RECHAZADO }, rechazado.usuario.id, true);
+    expect((await reportes.obtenerHistorialModeracion({ buscar: String(rechazado.reporte.id), estado: 'RECHAZADO', tipo: 'NORMAL' })).datos)
+      .toEqual([expect.objectContaining({ estado: 'RECHAZADO', fecha: null })]);
+  });
+
+  it('agrupa una publicación inicial Turbo en una fila y conserva su aprobación después de vencer', async () => {
+    const { aviso, pago, reporte, versionReporte } = await preparar();
+    await reportes.publicarTurboNotificado(aviso.id, versionReporte);
+    await db.manager.update(Reporte, reporte.id, { estado: EstadoReporte.CERRADO, turboVenceEn: new Date(Date.now() - 1000) });
+    const resultado = await reportes.obtenerHistorialModeracion({ buscar: String(reporte.id), estado: 'APROBADO', tipo: 'TURBO' });
+    expect(resultado.datos).toEqual([expect.objectContaining({ id: `reporte:${reporte.id}`, pagoId: pago.id, estado: 'APROBADO', tipoFecha: 'ACTIVACION' })]);
+    const fecha = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota', dateStyle: 'short' }).format(new Date(resultado.datos[0].fecha));
+    expect((await reportes.obtenerHistorialModeracion({ buscar: String(reporte.id), fecha })).total).toBe(1);
+    expect((await reportes.obtenerHistorialModeracion({ buscar: 'Ciudadano' })).total).toBeGreaterThan(0);
+    expect((await reportes.obtenerHistorialModeracion({ buscar: 'luna' })).total).toBeGreaterThan(0);
+    expect(await reportes.obtenerHistorialModeracion({ buscar: String(reporte.id), pagina: '2' })).toMatchObject({ datos: [], total: 1, pagina: 2 });
+    await expect(reportes.obtenerHistorialModeracion({ fecha: '2026-02-30' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('mantiene una notificación leída pendiente y conserva por separado el cobro duplicado', async () => {
+    const { aviso, pago, reporte, versionReporte } = await preparar();
+    const duplicado = { ...aviso, id: 'duplicado', titulo: 'Cobro duplicado para revisión', leida: false };
+    const avisos = Object.assign(Object.create(NotificacionesService.prototype) as NotificacionesService, {
+      dataSource: db, notificaciones: new Map([[pago.referencia, { ...aviso, leida: true }], ['duplicado', duplicado]]),
+    });
+    expect(await avisos.obtenerNotificacionesAdmin()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: aviso.id, leida: true, bandeja: 'PENDIENTE_TURBO' }),
+      expect.objectContaining({ id: 'duplicado', bandeja: 'OPERATIVA' }),
+    ]));
+    await reportes.publicarTurboNotificado(aviso.id, versionReporte);
+    expect(await avisos.obtenerNotificacionesAdmin()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: aviso.id, leida: true, bandeja: 'GESTIONADA_TURBO' }),
+      expect.objectContaining({ id: 'duplicado', bandeja: 'OPERATIVA' }),
+    ]));
+    expect((await reportes.obtenerParaModeracion(true)).some(item => item.id === reporte.id)).toBe(false);
   });
 });
