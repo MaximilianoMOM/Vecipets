@@ -6,7 +6,6 @@ export default function PrivacidadPage() {
     return (
         <article className="mx-auto max-w-3xl space-y-6 px-4 py-12 leading-relaxed text-slate-700 sm:px-6">
             <h1 className="text-3xl font-extrabold text-slate-900">Política de Privacidad</h1>
-            <p className="rounded-xl bg-blue-50 p-4 text-sm text-blue-900">Borrador para revisión. Pendiente de confirmar la dirección de contacto y la fecha de vigencia.</p>
             <p>Esta política explica cómo VeciPets trata la información que compartes al usar la plataforma. VeciPets necesita algunos datos personales, como el nombre y el correo electrónico, para administrar cuentas, gestionar reportes y prestar soporte. El tratamiento se rige por la Ley 1581 de 2012 y su reglamentación aplicable en Colombia.</p>
             <section className="space-y-2">
                 <h2 className="text-xl font-bold text-slate-900">Quién trata tus datos</h2>

@@ -7,7 +7,6 @@ export default function TerminosPage() {
     return (
         <article className="mx-auto max-w-3xl space-y-6 px-4 py-12 leading-relaxed text-slate-700 sm:px-6">
             <h1 className="text-3xl font-extrabold text-slate-900">Términos y Condiciones</h1>
-            <p className="rounded-xl bg-blue-50 p-4 text-sm text-blue-900">Borrador para revisión. Pendiente de confirmar la dirección de contacto, la identidad del titular que recibe los pagos y la fecha de vigencia.</p>
             <p>VeciPets ayuda a difundir reportes de mascotas perdidas y encontradas, comunicar avistamientos y consultar servicios para mascotas.</p>
             <section className="space-y-2">
                 <h2 className="text-xl font-bold text-slate-900">Responsables de VeciPets</h2>
