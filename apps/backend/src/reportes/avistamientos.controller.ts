@@ -97,8 +97,30 @@ export class AvistamientosController {
       const item = await repo.save(repo.create({
         ...dto, fechaAvistamiento: fecha, usuario, reporte, imagenTipo, imagen: foto?.buffer ?? null,
       }));
+      await manager.query(`
+        UPDATE avistamientos a SET correo_proximo_en = CURRENT_TIMESTAMP
+        FROM reportes r
+        WHERE a.id = $1 AND r.id = a.reporte_id AND r.usuario_id <> a.usuario_id
+      `, [item.id]);
       return { id: item.id };
     });
+  }
+
+  @Get('ubicaciones-privadas')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('CIUDADANO')
+  async ubicacionesPrivadas(
+    @Param('reporteId', ParseIntPipe) reporteId: number,
+    @UsuarioAutenticado() sesion: { sub: number },
+  ) {
+    return this.dataSource.query(`
+      SELECT a.id, a.direccion, a.latitud, a.longitud
+      FROM avistamientos a JOIN reportes r ON r.id = a.reporte_id
+      WHERE r.id = $1 AND r.usuario_id = $2 AND a.visible
+        AND r.tipo = 'PERDIDA' AND r.estado = 'PUBLICO' AND r.estado_aprobacion = 'APROBADO'
+        AND ${publicacionVigenteSql('r.publicado_en')}
+    `, [reporteId, sesion.sub]);
   }
 
   @Get(':id/imagen')

@@ -172,6 +172,37 @@ export class CorreoService {
     }
   }
 
+  async enviarAvisoAvistamiento(aviso: {
+    correo: string;
+    nombre: string;
+    barrioSector: string;
+    fecha: Date;
+    reporteId: number;
+    id: number;
+  }): Promise<boolean> {
+    try {
+      const base = this.configService.get<string>('FRONTEND_URL')?.trim()
+        || this.configService.get<string>('GOOGLE_FRONTEND_URL')?.trim()
+        || (this.configService.get('NODE_ENV') === 'production'
+          ? 'https://vecipets-frontend.vercel.app' : 'http://localhost:3000');
+      const enlace = new URL(`/reportes/${aviso.reporteId}#avistamiento-${aviso.id}`, base);
+      const fecha = aviso.fecha.toLocaleString('es-CO', {
+        timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short',
+      });
+
+      await this.crearTransporteDeVerificacion().sendMail({
+        from: this.configService.getOrThrow<string>('MAIL_FROM'),
+        to: aviso.correo,
+        subject: `Nuevo avistamiento de ${aviso.nombre} - VeciPets`,
+        text: `Alguien reportó un posible avistamiento de ${aviso.nombre} en ${aviso.barrioSector} el ${fecha}.\n\nVer avistamiento: ${enlace.href}`,
+      });
+      return true;
+    } catch (error: unknown) {
+      this.registrarErrorSmtp('avistamiento', error);
+      return false;
+    }
+  }
+
   private registrarErrorSmtp(tipo: string, error: unknown): void {
     const detalles = error as { code?: unknown; responseCode?: unknown } | null;
     const codigo = detalles?.code;
