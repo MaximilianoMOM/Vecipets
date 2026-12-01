@@ -25,6 +25,10 @@ export class FiltrarReportesDto {
 
   @IsOptional()
   @IsString()
+  ciudad?: string;
+
+  @IsOptional()
+  @IsString()
   busqueda?: string;
 
   @IsOptional()

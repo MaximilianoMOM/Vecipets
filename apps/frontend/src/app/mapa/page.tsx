@@ -75,7 +75,7 @@ type Reporte = ReporteMapa & {
 };
 
 interface Aliado {
-  id: number;
+  id: number | string;
   nombre: string;
   tipo: 'veterinaria' | 'refugio';
   municipio: string;
@@ -302,8 +302,17 @@ export default function MapaPage() {
     void cargarReportes();
     void cargarAliados();
 
-    const actualizacion = window.setInterval(() => void cargarReportes(), 15000);
-    return () => { controller.abort(); window.clearInterval(actualizacion); };
+    const actualizacion = window.setInterval(() => {
+      void cargarReportes();
+      void cargarAliados();
+    }, 15000);
+    const actualizarAliados = () => void cargarAliados();
+    window.addEventListener('focus', actualizarAliados);
+    return () => {
+      controller.abort();
+      window.clearInterval(actualizacion);
+      window.removeEventListener('focus', actualizarAliados);
+    };
   }, [consulta]);
 
   // ==========================================

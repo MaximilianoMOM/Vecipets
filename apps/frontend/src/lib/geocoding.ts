@@ -48,6 +48,37 @@ export async function searchAddress(address: string, signal: AbortSignal) {
   return { ...point, address: result.display_name.slice(0, 200) };
 }
 
+function normalizarDireccion(direccion: string) {
+  return direccion.normalize('NFD').replace(/\p{M}/gu, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+export async function ubicarSede(direccion: string, signal: AbortSignal): Promise<Coordinates | undefined> {
+  if (!process.env.NEXT_PUBLIC_GEOCODER_URL) return;
+  const consulta = normalizarDireccion(direccion);
+  const resultados = await request<Address[]>('search', {
+    q: direccion,
+    countrycodes: 'co',
+    limit: '5',
+  }, signal);
+  const puntos = new Map<string, Coordinates>();
+  for (const resultado of resultados) {
+    const { road, house_number, city, town, municipality, village } = resultado.address ?? {};
+    if (!road || !house_number) continue;
+    const municipio = city || town || municipality || village;
+    if (!municipio) continue;
+    const calle = normalizarDireccion(road);
+    const numero = normalizarDireccion(house_number);
+    const prefijos = [`${calle} ${numero} `, `${numero} ${calle} `];
+    const prefijo = prefijos.find((valor) => consulta.startsWith(valor));
+    if (!prefijo || !` ${consulta.slice(prefijo.length)} `.includes(` ${normalizarDireccion(municipio)} `)) continue;
+    if (!resultado.lat?.trim() || !resultado.lon?.trim()) continue;
+    const punto = { lat: Number(resultado.lat), lng: Number(resultado.lon) };
+    if (validCoordinates(punto)) puntos.set(`${punto.lat},${punto.lng}`, punto);
+  }
+  if (puntos.size === 1) return puntos.values().next().value;
+}
+
 export async function reverseAddress(point: Coordinates, signal: AbortSignal) {
   if (!validCoordinates(point)) throw new Error('Las coordenadas no son válidas.');
   const result = await request<Address>('reverse', { lat: String(point.lat), lon: String(point.lng) }, signal);

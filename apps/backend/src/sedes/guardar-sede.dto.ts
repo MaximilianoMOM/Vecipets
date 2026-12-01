@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUrl, Length, Matches, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUrl, IsNumber, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import type { TipoSede } from './sede.entity';
 
 function limpiarTexto({ value }: { value: unknown }) {
@@ -36,6 +36,18 @@ export class GuardarSedeDto {
   @Transform(limpiarTexto)
   @Matches(/^\+?[0-9]{7,15}$/)
   telefono: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitud?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitud?: number | null;
 
   @IsOptional()
   @IsUrl({ protocols: ['https'], require_protocol: true })

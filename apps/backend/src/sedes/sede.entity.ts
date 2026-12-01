@@ -24,6 +24,12 @@ export class Sede {
   @Column({ type: 'varchar', length: 180 })
   direccion: string;
 
+  @Column({ type: 'double precision', nullable: true })
+  latitud: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  longitud: number | null;
+
   @Column({ type: 'varchar', length: 140 })
   horario: string;
 

@@ -6,6 +6,8 @@ export interface Aliado {
     nombre: string;
     tipo: 'REFUGIO' | 'VETERINARIA' | 'CLINICA';
     direccion: string;
+    latitud?: number | null;
+    longitud?: number | null;
     horario: string;
     servicios: string[];
     telefono: string;

@@ -16,10 +16,17 @@ const datos: GuardarSedeDto = {
 
 describe('SedesController', () => {
   it('solo actualiza una sede cuyo organizador coincide con la sesión', async () => {
-    const update = vi.fn().mockResolvedValue({ affected: 0 });
-    const controller = new SedesController({ update } as unknown as Repository<Sede>);
+    const query = {
+      update: vi.fn().mockReturnThis(),
+      set: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      setParameter: vi.fn().mockReturnThis(),
+      returning: vi.fn().mockReturnThis(),
+      execute: vi.fn().mockResolvedValue({ affected: 0 }),
+    };
+    const controller = new SedesController({ createQueryBuilder: () => query } as unknown as Repository<Sede>);
     await expect(controller.editar(3, datos, { sub: 10, rol: 'VETERINARIA' })).rejects.toBeInstanceOf(NotFoundException);
-    expect(update).toHaveBeenCalledWith({ id: 3, organizadorId: 10 }, { ...datos, imagenUrl: null });
+    expect(query.where).toHaveBeenCalledWith({ id: 3, organizadorId: 10 });
   });
 
   it('impide que un refugio registre su sede como clínica', () => {
