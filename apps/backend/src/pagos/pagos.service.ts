@@ -6,6 +6,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ServiceUnavailableException,
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
@@ -42,7 +43,7 @@ import { ConfigService } from '@nestjs/config';
 import { redireccionWompi, reusarCheckoutWompi } from './wompi-redirect';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 
-const PRECIO_TURBO_CENTAVOS = 1500000;
+export const PRECIO_TURBO_CENTAVOS = 1500000;
 
 export function referenciaOriginalPago(referencia: string): string {
   return referencia.replace(/_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, '');
@@ -54,6 +55,23 @@ export const MENSAJE_PAGO_EN_CONFIRMACION =
 @Injectable()
 export class PagosService {
   private readonly logger = new Logger(PagosService.name);
+
+  async verificarPagoTurboAdministrativo(pago: Pago): Promise<string> {
+    const id = pago.wompiTransactionId;
+    if (pago.concepto !== ConceptoPago.ALERTA_TURBO || pago.estado !== EstadoPago.APROBADO || !id ||
+        pago.montoCentavos !== PRECIO_TURBO_CENTAVOS || pago.moneda !== 'COP') {
+      throw new ConflictException('El pago Turbo aún no está aprobado y verificado.');
+    }
+
+    const transaccion = await this.wompiService.consultarTransaccion(id).catch(() => {
+      throw new ServiceUnavailableException('No se pudo verificar el pago con Wompi. Intenta de nuevo.');
+    });
+    if (!transaccion || transaccion.id !== id || transaccion.reference !== pago.referencia ||
+        transaccion.amount_in_cents !== pago.montoCentavos || transaccion.currency !== pago.moneda || transaccion.status !== 'APPROVED') {
+      throw new ConflictException('Wompi no confirmó un pago aprobado con los datos de esta alerta.');
+    }
+    return id;
+  }
   constructor(
     @InjectRepository(Pago)
     private readonly pagoRepository: Repository<Pago>,

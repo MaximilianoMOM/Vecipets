@@ -15,7 +15,7 @@ export const vigenciaTurboSql = `reporte.tipo = 'PERDIDA' AND reporte.estado = '
   AND reporte.turbo_vence_en > CURRENT_TIMESTAMP AND ${publicacionVigenteSql('reporte.publicado_en')}`;
 
 // Invocar dentro de la transacción que confirma el pago o aprueba el reporte.
-export async function activarTurbo(manager: EntityManager, reporteId: number, ahora = new Date()) {
+export async function activarTurbo(manager: EntityManager, reporteId: number, ahora = new Date(), pagoId?: number) {
   await manager.query('SELECT id FROM reportes WHERE id = $1 FOR UPDATE', [reporteId]);
   await manager.query(`
     UPDATE reportes r SET estado = 'PUBLICO', publicado_en = COALESCE(r.publicado_en, $2)
@@ -26,7 +26,8 @@ export async function activarTurbo(manager: EntityManager, reporteId: number, ah
           AND p.concepto = 'ALERTA_TURBO' AND p.estado = 'APROBADO'
           AND p.monto_centavos = 1500000 AND p.moneda = 'COP'
           AND p.wompi_transaction_id IS NOT NULL AND p.moderacion_turbo IS NULL
-      )`, [reporteId, ahora]);
+          AND ($3::integer IS NULL OR p.id = $3)
+      )`, [reporteId, ahora, pagoId ?? null]);
   const [candidato] = await manager.query(`
       SELECT p.id AS pago_id, r.id AS reporte_id,
         jsonb_build_object('nombre', r.nombre, 'imagenUrl', r.imagen_url,
@@ -39,10 +40,11 @@ export async function activarTurbo(manager: EntityManager, reporteId: number, ah
         AND p.monto_centavos = 1500000 AND p.moneda = 'COP'
         AND p.wompi_transaction_id IS NOT NULL
         AND (p.moderacion_turbo IS NULL OR p.moderacion_turbo = 'APROBADO')
+        AND ($3::integer IS NULL OR p.id = $3)
         AND (r.publicado_en IS NULL OR ${finPublicacionSql('r.publicado_en')} >= $2::timestamptz + interval '168 hours')
         AND (r.turbo_activada_en IS NULL OR p.creado_en > r.turbo_activada_en)
       ORDER BY p.id DESC LIMIT 1
-  `, [reporteId, ahora]);
+  `, [reporteId, ahora, pagoId ?? null]);
   if (!candidato) return;
 
   const vigencia = new Date(ahora.getTime() + DURACION_TURBO_MS);

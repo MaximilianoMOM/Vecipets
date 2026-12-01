@@ -1,4 +1,5 @@
 import { activarTurbo, turboActivo, vigenciaTurboSql } from '../notificaciones/activacion-turbo';
+import { createHash } from 'node:crypto';
 
 import {
   Injectable,
@@ -9,12 +10,13 @@ import {
 } from '@nestjs/common';
 
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, type EntityManager } from 'typeorm';
 
 import {
   Reporte,
   EstadoAprobacionReporte,
   EstadoReporte,
+  TipoReporte,
 } from './reporte.entity';
 
 import { Usuario } from '../usuarios/usuario.entity';
@@ -24,10 +26,10 @@ import { ActualizarReporteDto } from './dto/actualizar-reporte.dto';
 import { FiltrarReportesDto } from './dto/filtrar-reportes.dto';
 
 import { AlmacenamientoService } from './almacenamiento.service';
-import { PagosService } from '../pagos/pagos.service';
+import { PagosService, PRECIO_TURBO_CENTAVOS } from '../pagos/pagos.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { DURACION_TURBO_MS, finPublicacion, publicacionVigenteSql } from './vigencia-publicacion';
-import { EstadoPago } from '../pagos/pago.entity';
+import { ConceptoPago, EstadoPago, Pago } from '../pagos/pago.entity';
 
 import {
   ValidacionImagenesService,
@@ -371,22 +373,136 @@ export class ReportesService {
     if (decision !== EstadoAprobacionReporte.APROBADO && decision !== EstadoAprobacionReporte.RECHAZADO) {
       throw new BadRequestException('Selecciona una decisi?n de moderaci?n v?lida.');
     }
+    return this.reporteRepository.manager.transaction(manager => this.moderarSolicitudTurbo(manager, reporteId, pagoId, decision));
+  }
+
+  private async moderarSolicitudTurbo(manager: EntityManager, reporteId: number, pagoId: number, decision: EstadoAprobacionReporte, ahora = new Date(), pagoExacto = false) {
+    const [reporte] = await manager.query(`
+      SELECT id, publicado_en FROM reportes WHERE id = $1 AND estado = 'PUBLICO' AND estado_aprobacion = 'APROBADO'
+        AND ${publicacionVigenteSql('publicado_en')} FOR UPDATE`, [reporteId]);
+    if (!reporte) throw new ConflictException('El reporte ya no está publicado.');
+    if (decision === EstadoAprobacionReporte.APROBADO &&
+        (!reporte.publicado_en || finPublicacion(reporte.publicado_en).getTime() < ahora.getTime() + DURACION_TURBO_MS)) {
+      throw new ConflictException('El reporte no tiene siete días de vigencia pública disponibles.');
+    }
+    const [pagos] = await manager.query(`
+      UPDATE pagos SET moderacion_turbo = $3 WHERE id = $1 AND reporte_id = $2
+        AND concepto = 'ALERTA_TURBO' AND moderacion_turbo = 'PENDIENTE'
+        AND estado IN ('PENDIENTE', 'APROBADO') RETURNING id`, [pagoId, reporteId, decision]);
+    if (!pagos?.length) throw new ConflictException('La solicitud Turbo ya no está pendiente.');
+    if (decision === EstadoAprobacionReporte.APROBADO) await activarTurbo(manager, reporteId, ahora, pagoExacto ? pagoId : undefined);
+    return { id: pagoId, moderacionTurbo: decision };
+  }
+
+  private async cargarPagoNotificado(id: string) {
+    const aviso = this.notificaciones.obtenerAvisoPagoTurbo(id);
+    const pago = await this.reporteRepository.manager.findOne(Pago, {
+      where: { referencia: aviso.referencia, concepto: ConceptoPago.ALERTA_TURBO },
+      relations: { reporte: { usuario: true }, usuario: true },
+    });
+    if (!pago?.reporte || pago.reporte.id !== aviso.reporteId || pago.usuario.id !== pago.reporte.usuario.id) {
+      throw new NotFoundException('El pago no corresponde al reporte de esta notificación.');
+    }
+    return { pago, reporte: pago.reporte };
+  }
+
+  private condicionesTurboNotificado(reporte: Reporte, pago: Pago, ahora: Date) {
+    if (reporte.tipo !== TipoReporte.PERDIDA || !reporte.enviadoRevision ||
+        pago.estado !== EstadoPago.APROBADO || !pago.wompiTransactionId || pago.montoCentavos !== PRECIO_TURBO_CENTAVOS ||
+        pago.moneda !== 'COP' || turboActivo(reporte, ahora) ||
+        (reporte.turboActivadaEn && pago.creadoEn <= reporte.turboActivadaEn)) return false;
+
+    if (reporte.estado === EstadoReporte.PENDIENTE) {
+      return pago.moderacionTurbo === null &&
+        (reporte.estadoAprobacion === EstadoAprobacionReporte.PENDIENTE || reporte.estadoAprobacion === EstadoAprobacionReporte.APROBADO);
+    }
+    return reporte.estado === EstadoReporte.PUBLICO && reporte.estadoAprobacion === EstadoAprobacionReporte.APROBADO &&
+      pago.moderacionTurbo === EstadoAprobacionReporte.PENDIENTE && reporte.publicadoEn !== null &&
+      finPublicacion(reporte.publicadoEn).getTime() >= ahora.getTime() + DURACION_TURBO_MS;
+  }
+
+  async detalleTurboNotificado(id: string) {
+    const { pago, reporte } = await this.cargarPagoNotificado(id);
+    const [activacion] = await this.reporteRepository.query('SELECT 1 FROM activaciones_turbo WHERE pago_id = $1', [pago.id]);
+    return {
+      reporte: this.serializarReporte(reporte),
+      versionReporte: this.versionRevisionTurbo(reporte),
+      pago: { estado: pago.estado, referencia: pago.referencia, montoCentavos: pago.montoCentavos, moneda: pago.moneda, transaccion: pago.wompiTransactionId },
+      puedeConfirmar: !activacion && this.condicionesTurboNotificado(reporte, pago, new Date()),
+    };
+  }
+
+  private versionRevisionTurbo({ usuario, ...campos }: Reporte): string {
+    // Cada imagen se almacena con una identidad nueva y sin sobrescritura.
+    const datos = Object.entries({ ...campos, usuarioId: usuario.id }).sort(([a], [b]) => a.localeCompare(b));
+    return createHash('sha256').update(JSON.stringify(datos)).digest('hex');
+  }
+
+  async publicarTurboNotificado(id: string, versionReporte: unknown) {
+    if (typeof versionReporte !== 'string' || !/^[a-f0-9]{64}$/.test(versionReporte)) {
+      throw new BadRequestException('Primero revisa el contenido del reporte.');
+    }
+    const { pago, reporte } = await this.cargarPagoNotificado(id);
+    const transaccion = await this.pagosService.verificarPagoTurboAdministrativo(pago);
     return this.reporteRepository.manager.transaction(async manager => {
-      const [reporte] = await manager.query(`
-        SELECT id, publicado_en FROM reportes WHERE id = $1 AND estado = 'PUBLICO' AND estado_aprobacion = 'APROBADO'
-          AND ${publicacionVigenteSql('publicado_en')} FOR UPDATE`, [reporteId]);
-      if (!reporte) throw new ConflictException('El reporte ya no est? publicado.');
-      if (decision === EstadoAprobacionReporte.APROBADO &&
-          (!reporte.publicado_en || finPublicacion(reporte.publicado_en).getTime() < Date.now() + DURACION_TURBO_MS)) {
-        throw new ConflictException('El reporte no tiene siete d?as de vigencia p?blica disponibles.');
+      // El webhook usa el mismo orden de bloqueo: reporte, luego pago.
+      await manager.query('SELECT id FROM reportes WHERE id = $1 FOR UPDATE', [reporte.id]);
+      await manager.query('SELECT id FROM pagos WHERE id = $1 FOR UPDATE', [pago.id]);
+      const actual = await manager.findOne(Reporte, { where: { id: reporte.id }, relations: { usuario: true } });
+      const pagoActual = await manager.findOne(Pago, { where: { id: pago.id }, relations: { reporte: true, usuario: true } });
+      if (!actual || !pagoActual || pagoActual.reporte?.id !== actual.id || pagoActual.usuario.id !== actual.usuario.id ||
+          pagoActual.concepto !== ConceptoPago.ALERTA_TURBO || pagoActual.estado !== EstadoPago.APROBADO ||
+          pagoActual.wompiTransactionId !== transaccion || pagoActual.referencia !== pago.referencia ||
+          pagoActual.montoCentavos !== pago.montoCentavos || pagoActual.moneda !== pago.moneda) {
+        throw new ConflictException('El pago o el reporte cambiaron. Vuelve a revisar la notificación.');
       }
-      const [pagos] = await manager.query(`
-        UPDATE pagos SET moderacion_turbo = $3 WHERE id = $1 AND reporte_id = $2
-          AND concepto = 'ALERTA_TURBO' AND moderacion_turbo = 'PENDIENTE'
-          AND estado IN ('PENDIENTE', 'APROBADO') RETURNING id`, [pagoId, reporteId, decision]);
-      if (!pagos?.length) throw new ConflictException('La solicitud Turbo ya no est? pendiente.');
-      if (decision === EstadoAprobacionReporte.APROBADO) await activarTurbo(manager, reporteId);
-      return { id: pagoId, moderacionTurbo: decision };
+
+      const ahora = new Date();
+      const [activacion] = await manager.query(`
+        SELECT publicada_en, contenido->'revisionAdminTurbo' AS revision
+        FROM activaciones_turbo WHERE pago_id = $1 AND reporte_id = $2`, [pago.id, actual.id]);
+      const versionActual = this.versionRevisionTurbo(actual);
+      const reintento = activacion?.revision?.revisada === versionReporte && activacion.revision.publicada === versionActual;
+      if (!reintento && versionReporte !== versionActual) {
+        throw new ConflictException({
+          code: 'REPORTE_MODIFICADO',
+          message: 'El reporte ha sido modificado desde tu última revisión. Por favor, revisa nuevamente su contenido antes de confirmar la publicación.',
+        });
+      }
+      if (activacion) {
+        if (!turboActivo(actual, ahora) || actual.turboActivadaEn?.getTime() !== new Date(activacion.publicada_en).getTime()) {
+          throw new ConflictException('Este pago ya se utilizó en una activación anterior.');
+        }
+        if (reintento) return { reporteId: actual.id, leida: true };
+      } else {
+        if (!this.condicionesTurboNotificado(actual, pagoActual, ahora)) {
+          throw new ConflictException('El reporte o la solicitud Turbo ya no se pueden aprobar.');
+        }
+        if (actual.estado === EstadoReporte.PENDIENTE) {
+          await this.guardarModeracion(actual, {
+            estado: EstadoReporte.PUBLICO,
+            estadoAprobacion: EstadoAprobacionReporte.APROBADO,
+            publicadoEn: actual.publicadoEn ?? ahora,
+          }, { manager, pagoId: pago.id, ahora });
+        } else {
+          await this.moderarSolicitudTurbo(manager, actual.id, pago.id, EstadoAprobacionReporte.APROBADO, ahora, true);
+        }
+      }
+
+      const publicado = activacion ? actual : await manager.findOneOrFail(Reporte, {
+        where: { id: actual.id }, relations: { usuario: true },
+      });
+      // La constancia de lectura se confirma con la publicación y permanece disponible en los reintentos.
+      const leidas = await manager.query(`
+        WITH leida AS (
+          UPDATE activaciones_turbo SET contenido = contenido || jsonb_build_object(
+            'notificacionAdminLeida', $3::text,
+            'revisionAdminTurbo', jsonb_build_object('revisada', $4::text, 'publicada', $5::text)
+          )
+          WHERE pago_id = $1 AND reporte_id = $2 RETURNING pago_id
+        ) SELECT pago_id FROM leida`, [pago.id, actual.id, pago.referencia, versionReporte, this.versionRevisionTurbo(publicado)]);
+      if (!leidas.length) throw new ConflictException('No se completó la activación Turbo. No se guardaron cambios.');
+      return { reporteId: actual.id, leida: true };
     });
   }
 
@@ -650,6 +766,7 @@ export class ReportesService {
   private async guardarModeracion(
     reporte: Reporte,
     cambios: Partial<Omit<Reporte, 'usuario'>>,
+    turbo?: { manager: EntityManager; pagoId: number; ahora: Date },
   ) {
     const condicion = {
       id: reporte.id,
@@ -664,7 +781,7 @@ export class ReportesService {
       }
     };
     if (cambios.estado === EstadoReporte.PUBLICO) {
-      return this.reporteRepository.manager.transaction(async manager => {
+      const publicar = async (manager: EntityManager) => {
         const repositorio = manager.getRepository(Reporte);
         await manager.query('SELECT id FROM reportes WHERE id = $1 FOR UPDATE', [reporte.id]);
         const [pago] = await manager.query(`
@@ -672,11 +789,12 @@ export class ReportesService {
         await aplicar(repositorio, pago.turbo ? {
           ...cambios, estado: EstadoReporte.PENDIENTE, publicadoEn: reporte.publicadoEn ?? null,
         } : cambios);
-        await activarTurbo(manager, reporte.id);
+        await activarTurbo(manager, reporte.id, turbo?.ahora, turbo?.pagoId);
         return this.serializarReporte(await repositorio.findOneOrFail({
           where: { id: reporte.id }, relations: { usuario: true },
         }));
-      });
+      };
+      return turbo ? publicar(turbo.manager) : this.reporteRepository.manager.transaction(publicar);
     }
     await aplicar(this.reporteRepository);
     return this.serializarReporte({ ...reporte, ...cambios });
