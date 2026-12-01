@@ -1,3 +1,4 @@
+import { consultarGeocodificador } from './geocodificador';
 import { leerCoordenadas } from './reportes-mapa';
 
 export const municipiosValleDeAburra = [
@@ -6,7 +7,6 @@ export const municipiosValleDeAburra = [
 ] as const;
 
 const limites = { oeste: -75.83, este: -75.18, sur: 5.95, norte: 6.65 };
-const proveedor = (process.env.NEXT_PUBLIC_GEOCODER_URL || 'https://nominatim.openstreetmap.org').replace(/\/+$/, '');
 
 export type Coordenadas = { lat: number; lng: number };
 export type ResultadoUbicacion = Coordenadas & {
@@ -61,15 +61,12 @@ function convertirResultado(resultado: ResultadoGeocodificador, punto?: Coordena
 export async function buscarDireccion(barrio: string, direccion: string, municipio: string, signal: AbortSignal) {
   const numeroBuscado = direccion.split('#')[1]?.trim();
   const direccionNormalizada = direccion.replace(/\s*#\s*/g, ' ').replace(/\s*-\s*/g, '-').trim();
-  const parametros = new URLSearchParams({
+  const parametros = {
     q: [direccionNormalizada, barrio.trim(), municipio, 'Antioquia', 'Colombia'].filter(Boolean).join(', '),
     format: 'jsonv2', addressdetails: '1', countrycodes: 'co', bounded: '1', limit: '5',
     viewbox: `${limites.oeste},${limites.norte},${limites.este},${limites.sur}`,
-    'accept-language': 'es',
-  });
-  const respuesta = await fetch(`${proveedor}/search?${parametros}`, { signal, headers: { Accept: 'application/json' } });
-  if (!respuesta.ok) throw new Error('No se pudo buscar la dirección.');
-  const resultados: ResultadoGeocodificador[] = await respuesta.json();
+  };
+  const resultados = await consultarGeocodificador<ResultadoGeocodificador[]>('search', parametros, signal);
   return resultados.flatMap((resultado) => {
     const convertido = convertirResultado(resultado);
     if (convertido?.municipio !== municipio) return [];
@@ -83,11 +80,9 @@ export async function buscarDireccion(barrio: string, direccion: string, municip
 
 export async function comprobarPunto(punto: Coordenadas, signal: AbortSignal) {
   if (!dentroDelArea(punto)) return null;
-  const parametros = new URLSearchParams({
+  const parametros = {
     lat: String(punto.lat), lon: String(punto.lng), format: 'jsonv2',
-    addressdetails: '1', 'accept-language': 'es',
-  });
-  const respuesta = await fetch(`${proveedor}/reverse?${parametros}`, { signal, headers: { Accept: 'application/json' } });
-  if (!respuesta.ok) throw new Error('No se pudo comprobar el punto.');
-  return convertirResultado(await respuesta.json(), punto);
+  };
+  const resultado = await consultarGeocodificador<ResultadoGeocodificador>('reverse', parametros, signal);
+  return convertirResultado(resultado, punto);
 }
